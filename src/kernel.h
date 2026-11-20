@@ -306,6 +306,7 @@ class VectorKernel : public VKernel {
   void AlignSimd(int64_t tile_size_limit);
 
  protected:
+  void ApplyShapeTiling(int64_t tile_size_limit, uint64_t core_limit);
   void TileProp(const TileParam &tp) {
     for (auto op : objects_) {
       op->Tile(tp);
@@ -438,11 +439,11 @@ class SpecVecContext {
 
   void Reset() {
     stage_size_ = 0;
+    tracker_.RecoverClear();
     for (size_t i = spec_begin_; i < spec_ops_.size(); ++i) {
       delete spec_ops_[i];
     }
     spec_ops_.resize(spec_begin_);
-    tracker_.RecoverClear();
   }
   void ResetSpec() { area_size_ = 0; }
 
@@ -516,7 +517,7 @@ class SpecVecBase : public VKernelS {
   }
 
  protected:
-  bool SpecBuild();
+  int64_t SpecCodeGen();
   bool BroadcastSpec();
   bool ReduceSpec();
   bool ReshapeSpec();
