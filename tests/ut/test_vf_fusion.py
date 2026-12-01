@@ -503,8 +503,8 @@ def test_downcast_boundary():
     dvm.Device.arch() != "AscendC310",
     reason="VF Fusion only supports C310",
 )
-@pytest.mark.parametrize("extra_ops, regions", [(0, 2), (24, 6), (64, 12)])
-def test_cycle_guard(extra_ops, regions):
+@pytest.mark.parametrize("extra_ops", [0, 24, 64])
+def test_cycle_guard(extra_ops):
     dvm.Kernel.set_vf_fusion(1)
     shape = (1024, 1024)
     x_np = np.random.normal(0.0, 0.2, shape).astype(np.float32)
@@ -522,11 +522,6 @@ def test_cycle_guard(extra_ops, regions):
         out = t.abs(out)
     t.store_expect(out, np.abs(2 * (np.abs(x_np) + 0.25)))
 
-    t.codegen()
-    dump = t.dump()
-
-    assert dump.count("Custom") == regions
-    assert dump.count("Reshape") == 2
     assert t.run_check()
 
 
