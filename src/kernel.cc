@@ -2030,6 +2030,7 @@ bool VKernelS::NormBuild() {
 
 void VKernelS::Clone(VKernel *base, CloneHelper &helper) {
   auto k = static_cast<VKernelS *>(base);
+  tiles_ = k->tiles_;
   for (auto op : k->build_ops_) {
     Append(op->CloneUpdate(helper));
   }
@@ -2051,20 +2052,34 @@ void VKernelS::Inspect(Inspector &sp) {
   }
 }
 
+void VKernelS::SetTile(int start, int end, int64_t num, int64_t factor) {
+  EXCEPTION_IF(start < 0 || end < start || end >= DimArray::kMaxDimSize,
+               ("tile requires 0 <= start <= end < " + std::to_string(DimArray::kMaxDimSize)).c_str());
+  EXCEPTION_IF(num < 0 || factor < 0, "tile requires num >= 0 and factor >= 0");
+  EXCEPTION_IF(!tiles_.empty() && start >= tiles_.back().start, "tile ranges must be set from outer to inner");
+  tiles_.emplace_back(DimTile{start, end, num, num == 0 && factor == 0 ? 1 : factor});
+}
+
 void VKernelS::ManualTiling() {
   auto &dims = DimSpace();
   TileParam tp;
   tile_region_.Reset();
   for (auto &t : tiles_) {
+    EXCEPTION_IF(static_cast<size_t>(t.end) >= dims.size(), "tile axis exceeds the normalized kernel rank");
     int64_t space = dims[t.start];
     for (int i = t.start + 1; i <= t.end; ++i) {
       space *= dims[i];
     }
     tp.start = t.start;
     tp.end = t.end;
-    tp.num = t.num;
-    tp.tile = t.factor ? t.factor : CeilDiv(space, t.num);
+    EXCEPTION_IF(space <= 0, "tile requires a nonempty axis range");
+    tp.tile = t.factor ? t.factor : 1 + (space - 1) / t.num;
     tp.tail = space % tp.tile;
+    tp.num = space / tp.tile + (tp.tail != 0);
+    EXCEPTION_IF(t.num && tp.num != t.num, "tile count does not cover the axis range");
+    EXCEPTION_IF(&t != &tiles_.back() && tp.tile != 1, "outer tile ranges require factor 1");
+    // A multi-range TileRegion has no per-range tail lengths.
+    EXCEPTION_IF(tp.tail && tiles_.size() > 1, "multiple manual tile ranges require exact division");
     TileProp(tp);
     if (t.start > 0) {
       tile_size_ = tile_size_ / space * tp.tile;
@@ -2074,7 +2089,7 @@ void VKernelS::ManualTiling() {
       align_space_ = tile_size_;
       tile_num_ *= tp.num;
     }
-    tile_region_.Add(t.start, space, t.num, tp.tile);
+    tile_region_.Add(t.start, space, tp.num, tp.tile);
     if (tp.tail && tiles_.size() == 1) {
       tile_region_.tail_size = tp.tail;
       tile_region_.tail_dim = t.start;

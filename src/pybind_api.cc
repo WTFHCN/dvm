@@ -602,7 +602,10 @@ py::object RtKernelPy::ConvertFromBF16(py::object input) {
 }
 
 void RtKernelPy::Tile(int start, int end, int64_t num, int64_t factor) {
-  static_cast<VKernelS *>(kernel_.GetImpl())->SetTile(start, end, num, factor);
+  auto *kernel = kernel_.GetImpl();
+  EXCEPTION_IF(!kernel || kernel->KType() != kVector || (kernel->Flags() & KernelFlag::kSpeculate),
+               "tile requires a vector kernel with speculation disabled");
+  static_cast<VKernelS *>(kernel)->SetTile(start, end, num, factor);
 }
 
 void RtKernelPy::CodeGen(py::object pass_names) {

@@ -352,9 +352,7 @@ class VKernelS : public VectorKernel {
     objects_.clear();
   }
 
-  void SetTile(int start, int end, int64_t num, int64_t factor) {
-    tiles_.emplace_back(DimTile{start, end, num, factor});
-  }
+  void SetTile(int start, int end, int64_t num, int64_t factor);
 
   std::vector<NDObject *> build_ops_;
 

@@ -63,8 +63,8 @@ def test_tiling_broadcast_round_2():
     z0 = t.broadcast(la0, [2, 3, 512])
     expect = np.broadcast_to(a0, (2, 3, 512))
     t.store_expect(z0, expect)
-    t.tile(2, 2, 2)
-    t.tile(1, 1, 3)
+    t.tile(2, 2, 0)
+    t.tile(1, 1, 0)
     t.tile(0, 0, 4)
     assert (t.run_check())
 
@@ -168,3 +168,19 @@ def test_choise_dom_op_with_shape():
     d = t.add(a, 0.2)
     t.store_expect(d, 0.3)
     assert (t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_manual_tile_dynamic_shape():
+    t = Tester("vector:dyn")
+    x = t.load([], "float32")
+    out = t.store(t.abs(x))
+    t.tile(0, 0, 3)
+    executor = Tester("vector:dyn")
+    x, out = executor.clone(t, [x, out])
+    for width in (9728, 9697):
+        data = -np.arange(width, dtype=np.float32)
+        executor.input(x, data)
+        executor.run()
+        assert "block_dim=3," in executor.das()
+        assert executor.check(out, np.abs(data))
