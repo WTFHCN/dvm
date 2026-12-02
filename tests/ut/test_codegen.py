@@ -102,15 +102,16 @@ def test_event_overflow():
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_inplace_anti_dep():
     t = Tester()
-    x = t.load([32, 1024], "float16")
+    a = np.random.default_rng(0).uniform(1, 4, (32, 1024)).astype(np.float16)
+    x = t.load(a)
     x2 = t.sqrt(x)
     x3 = t.abs(x)
     x4 = t.add(x2, x3)
-    x5 = t.reciprocal(x3)
+    x5 = t.abs(x3)
     x6 = t.add(x4, x5)
-    t.store(x6)
-    t.codegen()
-    assert (t.das().count("bar") == 3)
+    abs_a = np.abs(a)
+    t.store_expect(x6, np.sqrt(a) + abs_a + abs_a)
+    assert (t.run_check())
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')

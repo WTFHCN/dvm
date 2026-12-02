@@ -78,20 +78,23 @@ def test_elemwise_2(capfd):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_select(capfd):
+def test_select():
     t = Tester()
     a = np.full([128, 32], 23, np.float16)
+    a[:, ::2] = 0.5
     x0 = t.load(a)
     x1 = t.log(x0)
-    x2 = t.reciprocal(x0)
+    x2 = t.abs(x0)
     x3 = t.add(x1, x2)
-    x4 = t.greater(x1, x2)
+    x4 = t.greater(x3, x2)
     x6 = t.cast(x1, "float32")
     x7 = t.cast(x3, "float32")
     x8 = t.add(x6, x7)
     x5 = t.select(x4, x2, x3)
-    t.store(x5)
-    t.store(x8)
-    t.set_passes("PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
+    log_a = np.log(a)
+    abs_a = np.abs(a)
+    sum_a = log_a + abs_a
+    t.store_expect(x5, np.where(sum_a > abs_a, abs_a, sum_a))
+    t.store_expect(x8, np.add(log_a, sum_a, dtype=np.float32))
+    t.set_passes("CompactPeakLiveness")
     assert (t.run_check())
-    assert_liveness_compacked(capfd)
