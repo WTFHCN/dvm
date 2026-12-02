@@ -1080,7 +1080,6 @@ uint64_t NDLoad::EmitView(VectorKernel &k) {
     addr_.Update(insn_ + vViewLoadT::RELOC_OFFSET);
     return vViewLoadT::Encode(insn_, V_LOAD_VIEW_TRANS, op);
   } else {
-    EXCEPTION_IF(item_size != 2 && item_size != 4, "view load x only support itemsize 2\4");
     vViewLoadX op;
     op.xd = xbuf_;
     op.from = addr_.data;

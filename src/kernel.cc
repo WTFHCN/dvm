@@ -1981,7 +1981,7 @@ class SplitVector : public VectorKernel {
     BuildDomain();
     ASSERT(sch_gen_ == nullptr);
     if (sch_gen_ = BuildViewSch(this, objects_); sch_gen_ != nullptr) {
-      return sch_gen_->CodeGen();
+      if (auto ret = sch_gen_->CodeGen(); ret != -1) return ret;
     }
     return DoCodeGen(g_system.CoreNum());
   }

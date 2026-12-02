@@ -219,6 +219,16 @@ FractalSchGen::FractalSchGen(VectorKernel *kernel) : SchGenHelper(kernel) {
   }
 }
 
+static int64_t SelectExactDivisor(int64_t value, int64_t limit) {
+  for (int64_t candidate = std::min(value, limit); candidate > 1;) {
+    if (value % candidate == 0) return candidate;
+    // Skip the remaining candidates with the same quotient.
+    const int64_t quotient = value / candidate;
+    candidate = value / (quotient + 1);
+  }
+  return 1;
+}
+
 int64_t FractalSchGen::CodeGen() {
   constexpr int64_t min_dim_limit = 6;
   int h_idx = -1;
@@ -337,21 +347,6 @@ int64_t FractalSchGen::CodeGen() {
       int part_dim;
       int64_t offset;
     };
-
-    static int64_t SelectExactDivisor(int64_t value, int64_t limit) {
-      if (value <= 1 || limit <= 1) {
-        return 1;
-      }
-      for (int64_t candidate = std::min(value, limit); candidate > 1;) {
-        const int64_t quotient = value / candidate;
-        if (value % candidate == 0) {
-          return candidate;
-        }
-        // Skip to just before the current value / candidate quotient interval.
-        candidate = value / (quotient + 1);
-      }
-      return 1;
-    }
 
     static std::vector<RectPart> BuildBodyTailParts(int64_t body_count, int64_t tail_elements,
                                                     int64_t full_element_count, int64_t tile_size) {
@@ -1372,19 +1367,129 @@ int64_t GeneralViewSchGen::CodeGen() {
   return 0;
 }
 
+namespace {
+struct ReduceLayout {
+  int split_axis{-1};
+  int64_t fragment{1};
+  std::vector<std::pair<int, int>> moves;
+};
+
+ReduceLayout PlanOutputLayout(const DimArray &domain, const DimArray &output, int64_t width, int64_t align) {
+  ReduceLayout layout;
+  int inner = 0;
+  int rank = static_cast<int>(domain.size());
+  int64_t span = 1;
+  while (inner < rank && domain[inner] == output[inner]) {
+    const int64_t limit = width / span;
+    if (domain[inner] > limit) {
+      int64_t fragment = SelectExactDivisor(domain[inner], limit);
+      if (fragment > 1 && rank < DimArray::kMaxDimSize) {
+        layout.split_axis = inner;
+        layout.fragment = fragment;
+        ++inner;
+      }
+      break;
+    }
+    span *= inner == 0 ? RoundUp(domain[inner], align) : domain[inner];
+    ++inner;
+  }
+  int to = inner;
+  const int split_offset = layout.split_axis >= 0 ? 1 : 0;
+  for (int axis = inner; axis < rank; ++axis) {
+    if (domain[axis] == output[axis]) continue;
+    int from = axis + split_offset;
+    if (from != to) layout.moves.emplace_back(from, to);
+    ++to;
+  }
+  return layout;
+}
+
+bool CanScheduleReduction(const VectorKernel &kernel, const DimArray &output) {
+  const auto &domain = kernel.DimSpace();
+  for (auto op : kernel.objects_) {
+    if (op->type_id_ == kInt64 || op->type_id_ == kBool) return false;
+    if (!op->IsSimd()) {
+      if (op->obj_id_ != kLoad && op->obj_id_ != kStore) return false;
+      if (static_cast<NDAccess *>(op)->stride_) return false;
+    } else if (op->obj_id_ == kReduce) {
+      if (!(op->lhs_->nd_.dims() == domain && op->nd_.dims() == output)) return false;
+    } else if (op->obj_id_ != kBroadcastTo && op->obj_id_ != kBroadcastS) {
+      if (!op->SharedNdd() || !op->InplaceProp()) return false;
+    }
+  }
+  return true;
+}
+
+class ReduceSch : public SchGenHelper {
+ public:
+  ReduceSch(VectorKernel *kernel, const NDObject *reduce) : SchGenHelper(kernel), reduce_(reduce) {}
+
+  int64_t CodeGen() override {
+    const auto &domain = kernel_->DimSpace();
+    const auto &output = reduce_->nd_.dims();
+    if (!CanScheduleReduction(*kernel_, output)) return -1;
+    int64_t output_elements = output.prod();
+    if (output_elements <= 1) return -1;
+    int64_t reduction_size = domain.prod() / output_elements;
+    if (reduction_size <= 1) return -1;
+
+    // SplitVector enters the scheduler before its first tiling pass.
+    if (kernel_->tile_num_ == 0) kernel_->PrepareTiling();
+    int64_t item_size = ITEM_SIZE[kernel_->MaxType()];
+    int64_t lanes = SIMD_REPEAT_SIZE / item_size;
+    auto view_bytes = kernel_->static_ops_.size() * (domain.size() + 2) * sizeof(uint64_t);
+    auto code_bytes = RoundUp(kernel_->ReserveCodeSize() + view_bytes, 512ul);
+    if (code_bytes >= kernel_->local_mem_size_) return -1;
+    int64_t buffers = kernel_->Analyze() + kernel_->static_ops_.size();
+    // Clear liveness marks before codegen analyzes the graph again.
+    for (auto op : kernel_->objects_) op->Clear(op->index_);
+    int64_t tile_elements = (kernel_->local_mem_size_ - code_bytes) / (buffers * item_size);
+    if (tile_elements < lanes) return -1;
+    int64_t cores = g_system.CoreNum();
+    int64_t width = std::min(tile_elements / reduction_size, output_elements / cores);
+    auto layout = PlanOutputLayout(domain, output, std::max(lanes, RoundDown(width, lanes)), lanes);
+    if (layout.moves.empty()) return -1;
+
+    struct RestoreIO {
+      ReduceSch &sch;
+      ~RestoreIO() { sch.ResetStrides(); }
+    } restore{*this};
+    SpaceInit();
+    for (auto op : kernel_->static_ops_) AllocStride(static_cast<NDAccess *>(op));
+    if (layout.split_axis >= 0) {
+      SpaceSplit(layout.split_axis, domain[layout.split_axis] / layout.fragment, layout.fragment);
+    }
+    for (auto [from, to] : layout.moves) {
+      for (int axis = from; axis > to; --axis) SpaceTrans(axis, axis - 1);
+    }
+    // Kept axes stay in physical order, so the reduced output is still dense.
+    for (auto op : kernel_->static_ops_) {
+      if (op->nd_.dims() == output) static_cast<NDAccess *>(op)->stride_ = nullptr;
+    }
+    return kernel_->DoCodeGen(cores);
+  }
+
+ private:
+  const NDObject *reduce_;
+};
+}  // namespace
+
 SchGenHelper *BuildViewSch(VectorKernel *kernel, const std::vector<NDObject *> &objects) {
   NDObject *view = nullptr;
+  NDObject *reduce = nullptr;
   for (auto op : objects) {
     if (op->obj_id_ == kSliceOp || op->obj_id_ == kConcat ||
         (op->obj_id_ == kSplitOp && static_cast<SplitOp *>(op)->slice_idx_ == 0)) {
-      if (view == nullptr) {
-        view = op;
-      } else {
-        return new GeneralViewSchGen(kernel, objects);
-      }
+      if (view != nullptr) return new GeneralViewSchGen(kernel, objects);
+      view = op;
+    } else if (op->obj_id_ == kReduce) {
+      reduce = op;
     }
   }
   if (view == nullptr) {
+    if (reduce != nullptr && g_system.Arch() == AiCoreArch::kAiCore_C310) {
+      return new ReduceSch(kernel, reduce);
+    }
     return nullptr;
   }
   if (view->obj_id_ == kConcat) {

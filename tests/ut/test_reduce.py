@@ -16,6 +16,7 @@
 import copy
 import pytest
 import numpy as np
+import dvm
 from dvm.tester import Tester
 from tests.mark_utils import arg_mark
 
@@ -336,3 +337,19 @@ def test_reduce_x_clean_pad_nolead():
     t.store_expect(x3, np.sum(a0 + a1, axis=(0, 1)), eps=1e-4)
     t.tile(1, 1, 8)
     assert (t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="C310 reduction scheduling")
+@pytest.mark.parametrize("shape, axes", [
+    ((512, 256, 128), (0,)),
+    ((128, 96, 112, 112), (0, 2, 3)),
+])
+def test_reduce_output_tile_view_load(shape, axes):
+    t = Tester("vector", use_pass_opt=True)
+    data = np.random.default_rng(123).integers(-4, 5, shape, dtype=np.int8).astype(np.float32)
+    data *= 0.125
+    result = t.sum(t.load(data), axes, True)
+    t.store_expect(result, data.sum(axis=axes, dtype=np.float64, keepdims=True), eps=0)
+    assert t.run_check()
+    assert "view_load" in t.das()
