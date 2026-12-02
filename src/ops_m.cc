@@ -980,7 +980,7 @@ void LazyCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
     op->GenTiling(code);
     return;
   }
-  code->unique_id = space_idx;  // reuse
+  code->tuning_index = space_idx;
   code->m0 = op->m0_ = info->m0;
   code->n0 = op->n0_ = info->n0;
   code->k0 = op->k0_ = info->k0;

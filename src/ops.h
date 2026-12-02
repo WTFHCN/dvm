@@ -30,7 +30,6 @@ namespace dvm {
 enum ObjectType {
   // Load
   kLoadDummy = 0,
-  kMultiLoad,
   kGlobalAccess,
   kGatherLoad,
   kViewLoad,
@@ -39,12 +38,6 @@ enum ObjectType {
   // Store
   kViewStore,
   kStore,
-
-  // Comm
-  kReduceScatter,
-  kAllGather,
-  kAllGatherV2,
-  kAllReduce,
 
   // Simd
   kReshape,
@@ -375,7 +368,6 @@ enum CodeGenTmpl {
   kGenSimd3,
   kGenLoad,
   kGenStore,
-  kGenComm,
   kGenCustom,
   kGenExtOut,
 };
@@ -472,12 +464,9 @@ class DVM_EXPORT NDObject {
   ObjectType GetObjectType() const { return obj_id_; }
   bool IsLoad() const { return obj_id_ <= kLoad; }
   bool IsStore() const { return obj_id_ <= kStore && obj_id_ > kLoad; }
-  bool IsComm() const { return obj_id_ > kStore && obj_id_ <= kAllReduce; }
   bool IsCube() const { return obj_id_ == kCubeOp || obj_id_ == kGmmOp; }
-  // Comm op is considered a simd op, remember use !IsComm() to exclude comm op
   bool IsSimd() const { return obj_id_ > kStore; }
   bool IsViewOp() const { return obj_id_ == kSliceOp || obj_id_ == kSplitOp || obj_id_ == kConcat; }
-  bool NeedTailCopy() const { return obj_id_ > kReduceScatter && obj_id_ <= kAllReduce; }
   bool NeedFullXbuf() const { return obj_id_ == kReduce; }
   void SetFlag(uint32_t mask) { flags_ |= mask; }
   bool CheckFlag(uint32_t mask) const { return flags_ & mask; }

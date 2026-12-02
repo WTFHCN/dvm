@@ -138,35 +138,6 @@ void DumpLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   }
 }
 
-void DumpMultiLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vMultiLoad op;
-  vMultiLoad::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << "multi_load.u8." << op.iter_size << "x" << op.body_iter;
-  oss << " " << reinterpret_cast<void *>(op.xn) << ", " << reinterpret_cast<void *>(op.from);
-  oss << " //";
-  DumpVal("tile_stride", op.tile_stride, oss);
-  oss << ", ";
-  DumpVal("tile_stride2", op.tile_stride2, oss);
-  oss << ", ";
-  DumpVal("pad_size", op.pad_size, oss);
-  oss << ", ";
-  DumpVal("iter_tail", op.tail_iter, oss);
-  oss << ", ";
-  DumpVal("gap", op.gap, oss);
-  oss << ", ";
-  DumpVal("xbuf_size", op.xbuf_size, oss);
-  oss << ", ";
-  DumpVal("peer_mem", reinterpret_cast<void *>(op.peer_mem), oss);
-  oss << ", ";
-  DumpVal("multi_size", op.multi_size, oss);
-  oss << ", ";
-  DumpVal("rank_id", op.rank_id, oss);
-  if (op.round_rank > 0) {
-    oss << ", ";
-    DumpRounds(op.round_rank, dump_info.insn + vLoad::ROUND_OFFSET, oss);
-  }
-}
-
 void DumpPingPongLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   vPingPongLoad op;
   vPingPongLoad::Decode(dump_info.insn, *dump_info.insn, op);
@@ -183,37 +154,6 @@ void DumpPingPongLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   if (op.round_rank > 0) {
     oss << ", ";
     DumpRounds(op.round_rank, dump_info.insn + vLoad::ROUND_OFFSET, oss);
-  }
-}
-
-void DumpPingpongPeerLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vPingPongPeerLoad p_load;
-  vPingPongPeerLoad::Decode(dump_info.insn, *dump_info.insn, p_load);
-  vPingPongLoad &op = p_load.base;
-  oss << "PingPongPeerLoad.u8." << op.iter_size << "x" << op.body_iter;
-  oss << " " << reinterpret_cast<void *>(op.xn) << ", " << reinterpret_cast<void *>(op.from);
-  oss << " //";
-  DumpVal("tile_stride", op.tile_stride, oss);
-  oss << ", ";
-  DumpVal("pad_size", op.pad_size, oss);
-  oss << ", ";
-  DumpVal("iter_tail", op.tail_iter, oss);
-  oss << ", ";
-  DumpVal("pingpong_stride", op.pingpong_stride, oss);
-  oss << ", ";
-  DumpVal("offset", p_load.peer_mem_offset, oss);
-  oss << ", ";
-  DumpVal("set_flag", reinterpret_cast<void *>(p_load.set_flag), oss);
-  oss << ", ";
-  DumpVal("wait_flag", reinterpret_cast<void *>(p_load.wait_flag), oss);
-  oss << ", ";
-  DumpVal("event_id", reinterpret_cast<void *>(p_load.event_id), oss);
-  vShard2D shard;
-  vVisitMix::DecodeShard(dump_info.insn + p_load.shard_rel, shard);
-  oss << ", shard.slice(" << shard.slice_m << "," << shard.slice_n << ")";
-  if (op.round_rank > 0) {
-    oss << ", ";
-    DumpRounds(op.round_rank, dump_info.insn + vPingPongPeerLoad::ROUND_OFFSET, oss);
   }
 }
 
@@ -804,80 +744,6 @@ void DumpCustom(const DumpInfo &dump_info, std::ostringstream &oss) {
   }
 }
 
-void DumpStoreAG(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vStoreAG op;
-  vStoreAG::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << "store_ag.u8.32x" << op.iter_size << "x" << op.iter_num;
-  oss << " " << reinterpret_cast<void *>(op.to) << ", " << reinterpret_cast<void *>(op.xn);
-  oss << " //";
-  DumpVal("tile_stride", op.tile_stride, oss);
-  oss << ", ";
-  DumpVal("iter_num", op.iter_num, oss);
-  oss << ", ";
-  DumpVal("iter_size", op.iter_size, oss);
-  oss << ", ";
-  DumpVal("iter_tail", op.iter_tail, oss);
-  oss << ", ";
-  DumpVal("pad_size", op.pad_size, oss);
-  oss << ", ";
-  DumpVal("rank_id", op.rank_id, oss);
-  oss << ", ";
-  DumpVal("rank_size", op.rank_size, oss);
-  oss << ", ";
-  DumpVal("shard_stride", op.shard_stride, oss);
-}
-
-void DumpStoreRS(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vStoreRS op;
-  vStoreRS::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << "store_rs.u8." << op.iter_size << "x" << op.iter_num;
-  oss << " " << reinterpret_cast<void *>(op.to) << ", " << reinterpret_cast<void *>(op.xn);
-  oss << " //";
-  DumpVal("tile_stride", op.tile_stride, oss);
-  oss << ", ";
-  DumpVal("iter_tail", op.iter_tail, oss);
-  oss << ", ";
-  DumpVal("pad_size", op.pad_size, oss);
-  oss << ", ";
-  DumpVal("rank_id", op.rank_id, oss);
-  if (op.round_rank > 0) {
-    oss << ", ";
-    DumpRounds(op.round_rank, dump_info.insn + vStoreRS::ROUND_OFFSET, oss);
-  }
-}
-
-const char name_peer_load[] = "peer_load";
-const char name_peer_load_mix[] = "peer_load_mix";
-const char name_peer_store[] = "peer_store";
-const char name_peer_store_mix[] = "peer_store_mix";
-
-template <char const *name>
-void DumpPeerDMA(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vPeerDMA op;
-  vPeerDMA::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << name;
-  oss << ".u8.32x" << op.lenburst;
-  oss << " " << reinterpret_cast<void *>(op.xn) << ", " << reinterpret_cast<void *>(op.peer_mem);
-  oss << " //";
-  DumpVal("rank_id", op.rank_id, oss);
-  oss << ", ";
-  DumpVal("tile_stride", op.tile_stride, oss);
-  oss << ", ";
-  DumpVal("tail_lenburst", op.tail_lenburst, oss);
-  oss << ", ";
-  DumpVal("flag_mem", reinterpret_cast<void *>(op.flag_mem), oss);
-  oss << ", ";
-  DumpVal("set_flag", op.set_flag, oss);
-  oss << ", ";
-  DumpVal("wait_flag", op.wait_flag, oss);
-  oss << ", ";
-  DumpVal("set_event_id", op.event_id, oss);
-  if (op.round_rank > 0) {
-    oss << ", ";
-    DumpRounds(op.round_rank, dump_info.insn + vPeerDMA::ROUND_OFFSET, oss);
-  }
-}
-
 using DumpFunc = void(const DumpInfo &, std::ostringstream &oss);
 
 std::unordered_map<uint64_t, DumpFunc *> acc_dump_func_table = {
@@ -889,22 +755,14 @@ std::unordered_map<uint64_t, DumpFunc *> acc_dump_func_table = {
   {V_LOAD_VIEW_X, &DumpLoadViewX},
   {V_LOAD_VIEW_TRANS, &DumpLoadViewT},
   {V_SLOAD, &DumpSLoad},
-  {V_MULTI_LOAD, &DumpMultiLoad},
   {V_PINGPONG_LOAD, &DumpPingPongLoad},
-  {V_PINGPONG_PEER_LOAD, &DumpPingpongPeerLoad},
-  {V_PEER_LOAD, &DumpPeerDMA<name_peer_load>},
-  {V_PEER_LOAD_MIX, &DumpPeerDMA<name_peer_load_mix>},
   {V_STORE, &DumpStore},
   {V_STORE_ATOMIC, &DumpStoreAtomic},
   {V_STORE_ATOMIC_WRAP, &DumpStoreAtomicW},
   {V_STORE_COND, &DumpStoreCond},
   {V_SSTORE, &DumpSStore},
-  {V_STORE_AG, &DumpStoreAG},
-  {V_STORE_RS, &DumpStoreRS},
   {V_STORE_VIEW, &DumpStoreView},
   {V_STORE_VIEW_X, &DumpStoreViewX},
-  {V_PEER_STORE, &DumpPeerDMA<name_peer_store>},
-  {V_PEER_STORE_MIX, &DumpPeerDMA<name_peer_store_mix>},
 };
 
 std::unordered_map<uint64_t, std::tuple<DumpFunc *, std::string, std::string>> op_dump_info_table = {
@@ -1375,9 +1233,6 @@ class DisAssembler {
     }
     if (cube->flags & V_CUBE_FLAG_PINGPONG_STORE) {
       oss << ", pingpong_store=1";
-    }
-    if (cube->flags & V_CUBE_FLAG_PEER_STORE) {
-      oss << ", peer_store=1";
     }
     oss << ", pos=" << reinterpret_cast<void *>(cube->gm_pos);
     oss << ") {" << std::endl;

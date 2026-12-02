@@ -458,16 +458,7 @@ DVM C++ API大部分都以Kernel类成员函数进行实现。以下API接口如
 | `NDObject *MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias)` | 矩阵乘法 |
 | `NDObject *GroupedMatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, ...)` | 分组矩阵乘法 |
 
-#### 7.2.4 内存语义通信
-
-| API | 说明 |
-| --- | --- |
-| `NDObject *AllReduce(NDObject *input, const Comm *comm)` | AllReduce |
-| `NDObject *AllGather(NDObject *input, const Comm *comm)` | AllGather |
-| `NDObject *AllGatherV2(NDObject *input, const Comm *comm)` | AllGatherV2 |
-| `NDObject *ReduceScatter(NDObject *input, const Comm *comm)` | ReduceScatter |
-
-#### 7.2.5 构图控制
+#### 7.2.4 构图控制
 
 | API | 说明 |
 | --- | --- |

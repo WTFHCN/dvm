@@ -8,7 +8,7 @@ ifneq ($(filter $(DVM_ARCH),npu gpu),$(DVM_ARCH))
 $(error DVM_ARCH must be npu or gpu)
 endif
 
-OBJ = ops.o ops_m.o ops_c.o kernel.o xkernel.o gkernel.o code.o dvm.o schedule.o pass.o utils.o vf_fusion.o system.o
+OBJ = ops.o ops_m.o kernel.o xkernel.o gkernel.o code.o dvm.o schedule.o pass.o utils.o vf_fusion.o system.o
 
 ifeq ($(DVM_ARCH),gpu)
 CUDA_HOME ?= /usr/local/cuda
@@ -22,7 +22,7 @@ CFLAGS += -fstack-protector-all -Wno-array-bounds
 LDFLAGS += -Wl,-z,relro,-z,now,-z,noexecstack
 LD_FLAGS = -L$(CUDA_LIB_DIR) -lcudart
 else
-OBJ += msprof.o comm.o
+OBJ += msprof.o
 CFLAGS = --std=c++17 -Werror -Wall -I./include -I${ASCEND_HOME_PATH}/include -I${ASCEND_HOME_PATH}/pkg_inc ${DVM_CUSTOM_FLAGS} -fPIC -fvisibility=hidden
 CFLAGS += -fstack-protector-all -Wno-array-bounds
 LDFLAGS += -Wl,-z,relro,-z,now,-z,noexecstack

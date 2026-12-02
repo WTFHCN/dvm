@@ -697,19 +697,6 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
     __gm__ vCubeOp *__restrict__ op = reinterpret_cast<__gm__ vCubeOp*>(body_addr);
     uint64_t flags = op->flags;
     uint64_t tile_num = op->group_num;
-    // Clear backsync area
-    if (flags & V_CUBE_FLAG_PEER_STORE) {
-      __gm__ int32_t *peer_mem =
-        (__gm__ int32_t *)((__gm__ uint8_t *)op->gm_c + PEERMEM_ATOMIC_OFFSET + blockidx * CACHE_LINE_SIZE);
-      __gm__ int32_t *peer_mem2 = (__gm__ int32_t *)((__gm__ uint8_t *)op->gm_c + PEERMEM_ATOMIC_OFFSET +
-                                                     (blockidx + blocknum) * CACHE_LINE_SIZE);
-      *peer_mem = 0;
-      dcci(peer_mem, 0);
-      *peer_mem2 = 0;
-      dcci(peer_mem2, 0);
-      set_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
-      wait_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
-    }
     if (blockidx < tile_num) {
       switch (flags >> V_CUBE_FLAG_DTYPE_OFFSET) {
         case vCubeOp::FP16:

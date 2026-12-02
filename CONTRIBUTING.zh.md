@@ -91,7 +91,6 @@ CUDA 验证请选择带 `gpu` 标记的测试，并明确记录已验证配置�
 | 纯文档 | Markdown 格式、链接、锚点和修改的命令或示例；说明设备测试不适用的原因。 |
 | 算子、Tiling、Pass 或代码生成 | `tests/ut/` 中的相关测试，Bug 修复需有回归用例；覆盖相关 Shape、数据类型和设备架构。 |
 | 运行时或集成行为 | 在目标硬件运行 `tests/st/` 中的相关用例及受影响的 Python 或 C++ 示例。 |
-| 集合通信 | 单独选择 `tests/ut/comm/` 中的测试，准备所需设备与通信环境。 |
 | 性能或内存优化 | 正确性检查及可复现的修改前后对比；按场景选用 `tests/perf/` 或 `tests/fuzz/` 中的相关用例。 |
 | 构建或依赖修改 | 在声明的环境中重新构建、导入本地扩展并运行相关示例。 |
 
@@ -103,16 +102,7 @@ DEVICE_ID=0 python -m pytest -v tests/ut/
 DEVICE_ID=0 python -m pytest -v tests/st/
 ```
 
-单元测试配置排除了对 `comm` 和 `hccl` 目录的递归发现，通信测试需要单独运行。
-使用内置进程启动方式时，通过 `ASCEND_RT_VISIBLE_DEVICES` 选择可用 Ascend 设备。例如在设备 0 和 1 可用的机器上：
-
-```bash
-ASCEND_RT_VISIBLE_DEVICES=0,1 python -m pytest -v tests/ut/comm/test_allreduce.py
-```
-
-[通信 fixture](tests/ut/comm/conftest.py) 在非 MPI 环境使用 `CommScope`，在 MPI 作业中使用 `mpi4py`。
-内置启动器已负责创建工作进程，请按具体测试选择启动方式和设备数量。
-[run_all_test.sh](tests/ut/run_all_test.sh) 固定设置 `DEVICE_ID=3`，并使用相对于 `tests/ut/` 的路径，使用前需检查这些前提。
+[run_all_test.sh](tests/ut/run_all_test.sh) 固定设置 `DEVICE_ID=3`，运行前请确认设备可用。
 修改 GitHub 门禁脚本时，运行其已有测试：
 
 ```bash

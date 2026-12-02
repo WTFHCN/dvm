@@ -213,37 +213,6 @@ __aicore_inline__ uint64_t RoundUpTileIdx(uint64_t tile, uint64_t tile_idx, uint
   }
 }
 
-__aicore_inline__ uint64_t RoundUpTileIdxRS(uint64_t tile_idx, uint64_t round_rank, uint64_t rank_id,
-                                            bcodeptr_t rounds) {
-  if (round_rank == 1) {
-    if (tile_idx != rank_id) {
-      return INVALID_INT;
-    }
-    return 0;
-  }
-  uint64_t r2_r1 = rounds[0];
-  uint64_t r1 = r2_r1 & MASK_32;
-  uint64_t r2 = r2_r1 >> 32;
-  uint64_t p2 = tile_idx / r2;
-  if (p2 != rank_id) {
-    return INVALID_INT;
-  }
-  uint64_t p1 = tile_idx / r1;
-  return p1 * r2 + tile_idx % r2;
-}
-
-__aicore_inline__ uint64_t RoundUpTileIdxAG(uint64_t tile_idx, uint64_t round_rank, uint64_t rank_id,
-                                            bcodeptr_t rounds) {
-  (void)round_rank;
-  uint64_t r2_r1 = rounds[0];
-  uint64_t r2 = r2_r1 >> 32;
-  uint64_t p2 = tile_idx / r2;
-  if (p2 != rank_id) {
-    return INVALID_INT;
-  }
-  return tile_idx;
-}
-
 template <typename T, bool inc = false>
 __aicore_inline__ T MakeRedHead(T repeat, T thread_size) {
   T head = repeat << V_RED_HEAD_REPEAT_OFFSET | thread_size << V_RED_HEAD_THREAD_OFFSET;
@@ -470,22 +439,6 @@ __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
     return 0;
   }
   if (group_idx >= vgroupnum) {
-    if (cube->flags & V_CUBE_FLAG_PEER_STORE) {
-      int32_t subblocknum = op.subtile1 == 0 ? 1 : 2;
-      int32_t expect = ((group_idx - vgroupidx) / vgroupnum + 1) / 2 * subblocknum * (cube->rank_size - 1);
-      uint64_t pingpong_offset = op.pingpong ? vgroupidx : vgroupidx + vgroupnum;
-      __gm__ int32_t *peer_mem =
-        (__gm__ int32_t *)((__gm__ uint8_t *)cube->gm_c + PEERMEM_ATOMIC_OFFSET + pingpong_offset * CACHE_LINE_SIZE);
-      while (1) {
-        if (*peer_mem == expect) {
-          break;
-        }
-        dcci(peer_mem, 0);
-        for (int64_t i = 0; i < 10; ++i) {
-          __asm__ __volatile__("nop");
-        }
-      }
-    }
     ffts_cross_core_sync(PIPE_MTE3, vFftsSyncConfig(2, 1));
   }
   uint64_t tile;
@@ -509,13 +462,6 @@ __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
   uint64_t offset = (cidx * cube->m_real + midx * cube->m0) * cube->n_real + nidx * cube->n0;
   vVisitMix::UpdateShard(pc, pos, offset, last_m, last_n);
   vVisitMix::Update(pc, group_idx + vgroupnum, op.pingpong ^ 1ul);
-  if (cube->flags & V_CUBE_FLAG_PEER_STORE) {
-    uint64_t pingpong_offset = op.pingpong ? vgroupnum + vgroupidx : vgroupidx;
-    __gm__ uint64_t *peer_flag_mem =
-      (__gm__ uint64_t *)((__gm__ uint8_t *)cube->gm_c + PEERMEM_FLAG_OFFSET + pingpong_offset * CACHE_LINE_SIZE);
-    *peer_flag_mem = (static_cast<uint64_t>(cube->unique_id) << 32) | (offset + 1);
-    dcci(peer_flag_mem, 0);
-  }
   return tile;
 }
 
@@ -533,9 +479,6 @@ __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
   }
   if (cube->flags & V_CUBE_FLAG_GROUP_SET) {
     if (group_idx >= vgroupnum) {
-      if (cube->flags & V_CUBE_FLAG_PEER_STORE) {
-        // TODO: cube peer_store backsync
-      }
       set_intra_block(PIPE_MTE3, V_INTRA_GM_MIX_BACKWARD_ID);
     }
     wait_intra_block(PIPE_MTE2, V_INTRA_GM_MIX_FORWARD_ID);
@@ -562,9 +505,6 @@ __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
   uint64_t offset = (cidx * cube->m_real + midx * cube->m0) * cube->n_real + nidx * cube->n0;
   vVisitMix::UpdateShard(pc, pos, offset, last_m, last_n);
   vVisitMix::Update(pc, group_idx + vgroupnum, op.pingpong ^ 1ul);
-  if (cube->flags & V_CUBE_FLAG_PEER_STORE) {
-    // Todo: cube peer_store backsync
-  }
   return tile;
 }
 #endif

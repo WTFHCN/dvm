@@ -118,7 +118,6 @@ enum KernelFlag {
 
 class NDObject;
 class VKernel;
-class Communicator;
 
 class DVM_API Float16 {
  public:
@@ -217,20 +216,6 @@ struct DVM_API CloneHelper {
   virtual void SetClone(NDObject *op, NDObject *clone) = 0;
 };
 
-class DVM_API Comm {
- public:
-  enum { kMemory, kHccl, kDummy };
-  Comm() = default;
-  ~Comm();
-  bool Init(int rank_id, int rank_size, int comm_type, const uint32_t *group_ranks = nullptr);
-  bool Init(int rank_id, int rank_size) { return Init(rank_id, rank_size, kMemory); }
-  void Init(void *hccl_comm);
-  inline const Communicator *GetImpl() const { return comm_; }
-
- protected:
-  Communicator *comm_{nullptr};
-};
-
 /**
  * @brief The main Kernel class.
  */
@@ -316,11 +301,6 @@ class DVM_API Kernel {
    * @brief [DEPRECATED] Emit a strided slice load operation from input tensor. please use incontinuous load.
    */
   NDObject *StridedSliceLoad(void *addr, IntArrayRef *shape, IntArrayRef *start, IntArrayRef *end, IntArrayRef *step, DataType type);
-
-  /**
-   * @brief [PRIVITE]
-   */
-  NDObject *MultiLoad(void *addr, IntArrayRef *shape, DataType type, const Comm *comm);
 
   /**
    * @brief Emit a store operation to output tensor.
@@ -532,15 +512,6 @@ class DVM_API Kernel {
                           NDObject *group_list, GmmSplitType group_type, GmmListType group_list_type);
 
   /**
-   * @brief [PRIVITE] collective communication
-   */
-  template <ReduceType op_type>
-  NDObject *AllReduce(NDObject *input, const Comm *comm) { return _AllReduce(op_type, input, comm); }
-  NDObject *AllGather(NDObject *input, const Comm *comm);
-  NDObject *AllGatherV2(NDObject *input, const Comm *comm);
-  NDObject *ReduceScatter(NDObject *input, const Comm *comm);
-
-  /**
    * @brief Get a external output from a multi-output op.
    * @param op the multi-output op.
    * @param index external output index.
@@ -653,7 +624,6 @@ class DVM_API Kernel {
 
  protected:
   NDObject *_Reduce(int op_type, NDObject *input, IntArrayRef *dims, bool keepdims);
-  NDObject *_AllReduce(int op_type, NDObject *input, const Comm *comm);
 
   VKernel *kernel_;
 
@@ -725,7 +695,6 @@ class DVM_API Kernel {
     }
   }
   NDObject *Reduce(int op_type, NDObject *input, IntArrayRef *dims, bool keepdims) { return _Reduce(op_type, input, dims, keepdims); }
-  NDObject *AllReduce(int op_type, NDObject *input, const Comm *comm) { return _AllReduce(op_type, input, comm); }
   void ParallelNext() { return ParallelAdd(KernelType::kVector, 0); }
   void Infer() { Normalize(); }
   size_t CodeGen() { return PreCodeGen(); }

@@ -207,7 +207,6 @@ class CodeGenHelper {
     uint64_t *code_ptr = reinterpret_cast<uint64_t *>(code_begin);
     static_xbuf_ = gpu::kGpuXbufReserved;
     uint64_t lead_align = kernel_.LeadAlign();
-    ASSERT(kernel_.comm_op_ == nullptr);
     for (auto op : kernel_.objects_) {
       auto flags = op->flags_;
       if (flags & OBJ_FLAG_DEAD) {
@@ -333,21 +332,6 @@ class CodeGenHelper {
     static_xbuf_ = code_reserve;
     dyn_xbuf_ = kernel_.local_mem_size_ - xbuf_size_;
     static_remain_ = kernel_.static_ops_.size();
-    if (auto comm = kernel_.comm_op_) {
-      for (size_t i = 0; i < kernel_.load_num_; ++i) {
-        if (auto op = kernel_.static_ops_[i]; op->obj_id_ == kMultiLoad) {
-          op->xbuf_ = static_xbuf_;
-          static_xbuf_ += xbuf_size_ + xbuf_size_;
-          static_remain_--;
-          static_cast<NDMultiLoad *>(op)->xbuf_size_ = xbuf_size_;
-        }
-      }
-      for (int i = 0; i < comm->XbufReserve(); ++i) {
-        comm->xbufs_.push_back(static_xbuf_);
-        static_xbuf_ += xbuf_size_;
-      }
-      comm->SetXbufSize(xbuf_size_);
-    }
     uint64_t lead_align = kernel_.LeadAlign();
     for (auto op : kernel_.objects_) {
       if (op->flags_ & OBJ_FLAG_DEAD) {
@@ -458,20 +442,6 @@ class CodeGenHelper {
           vClrBitRange(head, V_M_HEAD_SIZE_OFFSET, 4);
           *(op->tail_insn_) = head | new_head_size << V_M_HEAD_SIZE_OFFSET;
 #endif
-          break;
-        }
-        case kGenComm: {
-          if (op->obj_id_ == kMultiLoad) {
-            code_ptr += op->Emit(kernel_);
-          } else {
-            AllocOutXBuf(op);
-            if (op->flags_ & OBJ_FLAG_FREE_LHS) {
-              free_xbuf_.Push(op->lhs_->xbuf_, op);
-            }
-            auto code_size = op->Emit(kernel_);
-            code_ptr += code_size;
-            SimdSync(op->lhs_, op);
-          }
           break;
         }
         case kGenCustom: {
@@ -1336,7 +1306,6 @@ int64_t VectorKernel::Analyze() {
   constexpr int REUSE_SUCC = 1;
 
   auto LivenessEnd = [this](NDObject *op, NDObject *end) {
-    // TODO: check if other comm op can also spare 1 xbuf(like AllReduce)
     if (end->IsSimd()) {
       if (!OP_LIVE(end)) {
         OP_GEN_D(end);
@@ -1486,14 +1455,8 @@ int64_t VectorKernel::TileSizeLimit(int64_t live_peak) {
   return xbuf_mem_size / peak_size;
 #else
   live_peak += static_ops_.size();
-  if (comm_op_) {
-    live_peak += comm_op_->XbufReserve();
-    if (comm_op_->obj_id_ == kReduceScatter && static_cast<ReduceScatterOp *>(comm_op_)->multi_load_) {
-      live_peak += 1;
-    }
-  }
   int64_t peak_size = ITEM_SIZE[max_type_] * live_peak;
-  if (max_type_ != min_type_ && !comm_op_) {
+  if (max_type_ != min_type_) {
     for (auto op : static_ops_) {
       peak_size -= ITEM_SIZE[max_type_] - ITEM_SIZE[op->type_id_];
     }
@@ -1555,13 +1518,6 @@ void VKernelS::StaticInit(const std::vector<NDObject *> &objects) {
   max_type_ = min_type_ = objects.front()->type_id_;
   for (auto op : objects) {
     StaticAppend(op);
-    if (op->IsComm()) {
-      ASSERT(comm_op_ == nullptr);
-      comm_op_ = static_cast<CommOp *>(op);
-      if (comm_op_->max_type_ > max_type_) {
-        max_type_ = comm_op_->max_type_;
-      }
-    }
   }
 }
 
@@ -1973,8 +1929,7 @@ class SplitVector : public VectorKernel {
     delete sch_gen_;
   }
   uint64_t CodeGen() override {
-    max_type_ = comm_op_ ? comm_op_->max_type_ : objects_.front()->type_id_;
-    min_type_ = objects_.front()->type_id_;
+    max_type_ = min_type_ = objects_.front()->type_id_;
     for (auto op : objects_) {
       StaticAppend(op);
     }

@@ -21,7 +21,6 @@
 #include "ops.h"
 #include "ops_m.h"
 #include "kernel.h"
-#include "comm.h"
 
 namespace dvm {
 namespace {
@@ -496,18 +495,12 @@ static constexpr ObjectMeta GenObjectMeta() {
   constexpr uint32_t F_DM = ObjectMeta::kDom;
   BaseData data[] = {
     {kGenLoad, 0, nullptr, nullptr, nullptr},                                                            // LoadDummy
-    {kGenComm, 0, nullptr, nullptr, nullptr},                                                            // MultiLoad
     {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                         // GlobalAccess
     {kGenLoad, F_IP, nullptr, nullptr, NDObject::TileCollectSimt},                                       // GatherLoad
     {kGenLoad, 0, NDViewLoad::DimChanged, NDAccess::FoldProp, NDAccess::TileCollect},                    // ViewLoad
     {kGenLoad, F_IP, nullptr, NDAccess::FoldProp, NDAccess::TileCollect},                                // Load
     {kGenStore, F_NS | F_LD, NDViewStore::DimChanged, NDAccess::FoldProp, NDAccess::TileCollect},        // ViewStore
     {kGenStore, F_IP | F_NS | F_LD, nullptr, NDAccess::FoldProp, NDAccess::TileCollect},                 // Store
-    {kGenComm, F_LR | F_LD, nullptr, ReduceScatterOp::FoldProp, ReduceScatterOp::TileCollect,
-     ReduceScatterOp::ShapeProp},                                                                     // ReduceScatter
-    {kGenComm, 0, nullptr, AllGatherOp::FoldProp, AllGatherOp::TileCollect, AllGatherOp::ShapeProp},  // AllGather
-    {kGenComm, 0, nullptr, nullptr, CommOp::TileCollect, nullptr},                                    // AllGatherV2
-    {kGenComm, F_LR, nullptr, nullptr, CommOp::TileCollect, nullptr},                                 // AllReduce
     {kGenSimd1, F_IP | F_LR, nullptr, nullptr, nullptr, ReshapeOp::ShapeProp},                        // Reshape
     {kGenSimd1, F_IP | F_NS | F_LR, nullptr, nullptr, nullptr},                                       // Copy
     {kGenSimd1, F_IP | F_NS | F_LR, nullptr, nullptr, nullptr},                                       // Unary
@@ -1472,26 +1465,6 @@ uint64_t NDStore::Emit(VectorKernel &k) {
   BuildRoundTile(k, *nd_.data, (flags_ & OBJ_FLAG_STORE_SHARD_ROUND) != 0, round_tile);
   if (!round_tile.empty()) {
     BuildDimRounds(round_tile, rounds);
-    if (k.comm_op_ && k.comm_op_->GetObjectType() == kReduceScatter) {
-      // ReduceScatter round store accroding to rank_id
-      vStoreRS op;
-      op.to = addr_.data;
-      op.xn = lhs_->xbuf_;
-      op.iter_size = lead_dim * ITEM_SIZE[type_id_];
-      op.pad_size = lead_align * ITEM_SIZE[type_id_] - op.iter_size;
-      op.iter_num = nd_.stride_back() / lead_align;
-      op.rank_id = k.comm_op_->comm_->GetRankId();
-      if (tail_size == 0) {
-        op.iter_tail = op.iter_num;
-      } else {
-        ASSERT(op.iter_num > 1);
-        op.iter_tail = op.iter_num / nd_[k.GetTailDim()] * tail_size;
-      }
-      op.tile_stride = dst_tile_stride_ * ITEM_SIZE[type_id_];
-      op.round_rank = round_tile.size();
-      addr_.Update(insn_ + vStoreRS::RELOC_OFFSET);
-      return vStoreRS::Encode(insn_, V_STORE_RS, op, rounds);
-    }
     if (auto red_op = GetStoreReduceOp(lhs_); red_op != nullptr) {
       if (red_op->visit_ != nullptr) {
         ASSERT(tail_size == 0);
@@ -1543,29 +1516,6 @@ uint64_t NDStore::Emit(VectorKernel &k) {
         return code_size;
       }
     }
-  }
-  if (lhs_->GetObjectType() == kAllGatherV2) {
-    vStoreAG op;
-    op.to = addr_.data;
-    op.xn = k.comm_op_->xbufs_[0];
-    op.iter_size = lead_dim * ITEM_SIZE[type_id_];
-    op.pad_size = lead_align * ITEM_SIZE[type_id_] - op.iter_size;
-    op.iter_num = nd_.stride_back() / lead_align;
-    if (op.iter_num == 1) {
-      op.iter_tail = tail_size == 0 ? op.iter_size : tail_size * ITEM_SIZE[type_id_];
-    } else {
-      op.iter_tail = tail_size == 0 ? op.iter_num : op.iter_num / nd_[k.GetTailDim()] * tail_size;
-    }
-    // op.iter_tail = tail_size == 0 ? op.iter_num : op.iter_num / nd_[k.GetTailDim()] * tail_size;
-    op.tile_stride = dst_tile_stride_ * ITEM_SIZE[type_id_];
-    op.rank_id = k.comm_op_->comm_->GetRankId();
-    op.rank_size = k.comm_op_->comm_->GetRankSize();
-    op.xbuf_size =
-      reinterpret_cast<uint64_t>(k.comm_op_->xbufs_[1]) - reinterpret_cast<uint64_t>(k.comm_op_->xbufs_[0]);
-    op.shard_stride = std::accumulate(shape_ref_->data, shape_ref_->data + shape_ref_->size, 1LL, std::multiplies{}) *
-                      ITEM_SIZE[type_id_] / op.rank_size;
-    addr_.Update(insn_ + vStoreAG::RELOC_OFFSET);
-    return vStoreAG::Encode(insn_, V_STORE_AG, op);
   }
   if (k.shard_) {
     vSStore op;

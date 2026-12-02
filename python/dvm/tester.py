@@ -70,11 +70,7 @@ class PerformanceResult:
 class Tester(Kernel):
     __test__ = False
 
-    def __init__(self, ker_type="", use_pass_opt=False, run_mode="dev", comm=None):
-        if comm:
-            os.environ["DEVICE_ID"] = str(comm.Get_rank())
-            os.environ["RANK_SIZE"] = str(comm.Get_size())
-        self.comm = comm
+    def __init__(self, ker_type="", use_pass_opt=False, run_mode="dev"):
         dev_conf = os.getenv("DEVICE_ID")
         dev_id = int(dev_conf) if dev_conf else 0
         Kernel.__init__(self, ker_type, run_mode, dev_id)
@@ -82,8 +78,6 @@ class Tester(Kernel):
         self.is_codegen = False
         self.expects = []  # [(op, expect, eps)]
         self.passes = None if use_pass_opt else []
-        if comm:
-            self.init_comm(comm.Get_rank(), comm.Get_size(), "memory")
 
     @staticmethod
     def fast_random_normal(loc, scale, shape):
@@ -170,15 +164,6 @@ class Tester(Kernel):
         self.input(op, shape_arr)
         return op
 
-    def multi_load(self, shape_arr, dtype=None):
-        if not isinstance(shape_arr, np.ndarray):
-            # dynamic shape scenario
-            return Kernel.multi_load(self, shape_arr, _normalize_dtype(dtype))
-        shape_arr, dtype_id, shape = self._prepare_array_input(shape_arr, dtype)
-        op = Kernel.multi_load(self, shape, dtype_id)
-        self.input(op, shape_arr)
-        return op
-
     def cast(self, x, dtype):
         return Kernel.cast(self, x, _normalize_dtype(dtype))
 
@@ -230,7 +215,6 @@ class Tester(Kernel):
         Kernel.run(self)
         if verbose:
             self.dump_verbose()
-        self.barrier()
 
     def bare_run(self):
         Kernel.run(self)
@@ -371,12 +355,6 @@ class Tester(Kernel):
         self.is_codegen = False
         self.expects = []
 
-    def barrier(self):
-        if self.comm:
-            self.comm.Barrier()
-        else:
-            Kernel.barrier()
-
     @staticmethod
     def reg_custom(namespace, host_code, dev_code):
         root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
@@ -429,51 +407,3 @@ class Tester(Kernel):
             raise RuntimeError(f"reg_custom fail: {r.stderr}")
         # final register
         Kernel.reg_custom(namespace, so_path, bin_path)
-
-
-class CommScope:
-    """
-    Create an comm domain scope.
-
-    Examples:
-        >>> from dvm.tester import CommScope, Tester
-        >>> with CommScope(0, 1, 2, 3):
-        >>>     t = Tester()
-        >>>     ...
-    """
-
-    def __init__(self, *ids):
-        self.ids = ids
-        self.comm_type = ""
-
-    def __enter__(self):
-        if self.ids:
-            rank_size = len(self.ids)
-            os.environ["ASCEND_RT_VISIBLE_DEVICES"] = ",".join(
-                [str(i) for i in self.ids]
-            )
-        else:
-            ids_str = os.environ["ASCEND_RT_VISIBLE_DEVICES"]
-            rank_size = len(ids_str.split(","))
-        Kernel.fork(rank_size, self.comm_type)
-        os.environ["DEVICE_ID"] = str(Kernel.rank_id())
-        return Kernel
-
-    def __exit__(self, type, value, trace):
-        Kernel.join()
-
-
-class HcclScope(CommScope):
-    """
-    Create an hccl comm domain scope.
-
-    Examples:
-        >>> from dvm.tester import HcclScope, Tester
-        >>> with HcclScope(0, 1, 2, 3):
-        >>>     t = Tester()
-        >>>     ...
-    """
-
-    def __init__(self, *ids):
-        self.ids = ids
-        self.comm_type = "hccl"

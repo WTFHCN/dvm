@@ -109,7 +109,6 @@ the markers in [pytest.ini](tests/ut/pytest.ini).
 | Documentation only | Markdown formatting, links, anchors, and changed commands or examples; explain why device tests are not applicable. |
 | Operators, tiling, passes, or code generation | Affected tests in `tests/ut/`, including a regression case for a bug fix; cover relevant shapes, data types, and device architectures. |
 | Runtime or integration behavior | Relevant tests in `tests/st/` and affected Python or C++ examples on the target hardware. |
-| Collective communication | Explicitly selected tests in `tests/ut/comm/` with the required devices and communication environment. |
 | Performance or memory optimization | Correctness tests and reproducible before/after measurements; use relevant cases in `tests/perf/` or `tests/fuzz/` as appropriate. |
 | Build or dependency changes | Rebuild, import the local extension, and run relevant examples in the declared environment. |
 
@@ -121,18 +120,8 @@ DEVICE_ID=0 python -m pytest -v tests/ut/
 DEVICE_ID=0 python -m pytest -v tests/st/
 ```
 
-The unit-test configuration excludes recursive discovery of `comm` and `hccl`. Run communication cases separately.
-For the built-in process launcher, select available Ascend devices through `ASCEND_RT_VISIBLE_DEVICES`; for example,
-on a machine where devices 0 and 1 are available:
-
-```bash
-ASCEND_RT_VISIBLE_DEVICES=0,1 python -m pytest -v tests/ut/comm/test_allreduce.py
-```
-
-The [communication fixture](tests/ut/comm/conftest.py) uses `CommScope` outside MPI and `mpi4py` inside an MPI job.
-The built-in launcher already creates worker processes. Use the launcher and device count appropriate to the test.
-[run_all_test.sh](tests/ut/run_all_test.sh) sets `DEVICE_ID=3` and uses paths relative to `tests/ut/`; check those
-assumptions before using it. For changes to the GitHub gate scripts, run their existing tests:
+[run_all_test.sh](tests/ut/run_all_test.sh) sets `DEVICE_ID=3`; check device availability before using it.
+For changes to the GitHub gate scripts, run their existing tests:
 
 ```bash
 node --test .github/scripts/ci-label-expiry.test.mjs .github/scripts/reviewer-approval-gate.test.mjs

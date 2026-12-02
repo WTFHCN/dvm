@@ -40,14 +40,9 @@ class RtKernelPy : public KernelPy {
 
   py::object SliceLoad(py::object shape, py::object start, py::object size, DataTypePy type);
   py::object StridedSliceLoad(py::object shape, py::object start, py::object end, py::object step, DataTypePy type);
-  py::object MultiLoad(py::object shape, DataTypePy type);
   py::object PadStore(py::object obj, int64_t pad_shape);
   py::object OneHot(py::object indices, int depth, int axis, py::object on_value, py::object off_value,
                     DataTypePy dtype);
-  py::object AllReduce(const std::string &type, py::object input);
-  py::object AllGather(py::object input);
-  py::object AllGatherV2(py::object input);
-  py::object ReduceScatter(py::object input);
   py::object ConvertToBF16(py::object input);
   py::object ConvertFromBF16(py::object input);
 
@@ -83,12 +78,6 @@ class RtKernelPy : public KernelPy {
       Config::Instance().UnsetLazyTuner();
     }
   }
-  static void InitComm(int rank_id, int rank_size, const std::string &comm_type);
-  static void Fork(int size, const std::string &comm_type);
-  static void Join();
-  static void Barrier();
-  static int RankId();
-  static int RankSize();
 
   struct LoadInfo {
     NDObject *op;

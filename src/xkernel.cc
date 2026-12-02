@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <unordered_set>
 #include "xkernel.h"
-#include "comm.h"
 #include "msprof.h"
 
 namespace dvm {
@@ -198,13 +197,6 @@ void MixKernelBase::Append(NDObject *obj) {
       }
     });
     post_fusion_->Append(obj);
-    if (obj->IsComm()) {
-      auto comm = static_cast<CommOp *>(obj);
-      comm->mix_ = true;
-      if (comm->lhs_ == sload_) {
-        comm->SetCubeOp(cube_op_);
-      }
-    }
   }
 }
 
@@ -270,16 +262,7 @@ MixKernelBase::GenOut MixKernelBase::DoCodeGen(uint8_t *code_ptr, uint64_t core_
     gm_pos_.reloc_ = nullptr;
     cube_code->gm_pos = 0;
   }
-  if (auto comm = post_fusion_->comm_op_; comm != nullptr && comm->lhs_ == sload_) {
-    cube_op_->pingpong_store_ = true;
-    static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_PINGPONG;
-    cube_code->rank_size = comm->comm_->GetRankSize();
-    cube_code->flags |= V_CUBE_FLAG_PEER_STORE;
-    cube_code->flags |= V_CUBE_FLAG_PINGPONG_STORE;
-    comm->id_wrap_.ids_.push_back(&cube_code->unique_id);  // record vCubeOp's unique_id address
-    cube_code->gm_c = reinterpret_cast<uint64_t>(comm->comm_->GetPeerMemPtr(comm->comm_->GetRankId()));
-    code_.BindOpFast(sload_->addr_, cube_op_->output_->addr_);
-  } else if (cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
+  if (cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
     CubeStoreType sync_type = (cube_code->flags & V_CUBE_FLAG_OUT_FP32) ? kCubeStoreGM : g_system.GetCubeStoreType();
     if (sync_type == kCubeStoreUB) {
       static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_FROM_CC;

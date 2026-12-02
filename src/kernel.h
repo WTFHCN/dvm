@@ -22,7 +22,6 @@
 #include <vector>
 #include "code.h"
 #include "ops.h"
-#include "ops_c.h"
 #include "pass.h"
 #ifdef DVM_ARCH_GPU
 #include "vm_gpu.h"
@@ -225,7 +224,6 @@ class VectorKernel : public VKernel {
   }
 
   std::vector<NDObject *> objects_;
-  CommOp *comm_op_{nullptr};
 
   int64_t tile_num_{0};
   int64_t tile_size_;  // shape size of object tile size
@@ -286,8 +284,7 @@ class VectorKernel : public VKernel {
   int64_t TileSizeLimit(int64_t live_peak);
   void ShapeTiling(int64_t size_limit, int64_t core_limit, TileUpdate &update);
   bool TryDupTiling(const TileUpdate &update, int64_t tile_size_limit) {
-    if (tile_region_.depth <= 1 || update.tile_num <= 256 || update.tile_size * 8 >= tile_size_limit ||
-        comm_op_ || shard_) {
+    if (tile_region_.depth <= 1 || update.tile_num <= 256 || update.tile_size * 8 >= tile_size_limit || shard_) {
       return false;
     }
     return TryDupTilingImpl(update, tile_size_limit);

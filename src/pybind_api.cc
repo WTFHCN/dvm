@@ -14,9 +14,6 @@
  * limitations under the License.
  */
 
-#include <sys/wait.h>
-#include <sys/ipc.h>
-#include <sys/shm.h>
 #include <dlfcn.h>
 #include <algorithm>
 #include <cstring>
@@ -163,16 +160,6 @@ T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
   ASSERT(0);
   return infos.front();
 }
-
-struct MpCtx {
-  pid_t pids[32];
-  int rank_size{1};
-  int rank_id{0};
-  int shmid{0};
-  volatile int64_t *bars{nullptr};
-  Comm comm;
-};
-MpCtx g_mpc;
 }  // end namespace
 
 class KernelRunner : public WsAllocator {
@@ -520,15 +507,6 @@ py::object RtKernelPy::StridedSliceLoad(py::object shape, py::object start, py::
   return ObjToPy(op);
 }
 
-py::object RtKernelPy::MultiLoad(py::object shape, DataTypePy type) {
-  auto &info = loads_.emplace_back();
-  info.shape = GetVector(shape);
-  auto shape_ref = shape_.emplace_back(new IntArrayRef(info.shape));
-  auto op = kernel_.MultiLoad(nullptr, shape_ref, type, &g_mpc.comm);
-  info.op = op;
-  return ObjToPy(op);
-}
-
 py::object RtKernelPy::Store(py::object obj, DataTypePy type) {
   auto in_obj = PyToObj(obj);
   if (type != kDataTypeEnd) {
@@ -557,28 +535,6 @@ py::object RtKernelPy::PadStore(py::object obj, int64_t pad_size) {
   auto &store = stores_.emplace_back();
   store.op = op;
   return ObjToPy(op);
-}
-
-py::object RtKernelPy::AllReduce(const std::string &type, py::object input) {
-  ReduceType reduce_type{ReduceType::kReduceTypeEnd};
-  if (type == "sum") {
-    reduce_type = ReduceType::kSum;
-  } else if (type == "max") {
-    reduce_type = ReduceType::kMax;
-  } else {
-    throw py::value_error("Unsupported AllReduce type: " + type);
-  }
-  return ObjToPy(kernel_.AllReduce(reduce_type, PyToObj(input), &g_mpc.comm));
-}
-
-py::object RtKernelPy::ReduceScatter(py::object input) {
-  return ObjToPy(kernel_.ReduceScatter(PyToObj(input), &g_mpc.comm));
-}
-
-py::object RtKernelPy::AllGather(py::object input) { return ObjToPy(kernel_.AllGather(PyToObj(input), &g_mpc.comm)); }
-
-py::object RtKernelPy::AllGatherV2(py::object input) {
-  return ObjToPy(kernel_.AllGatherV2(PyToObj(input), &g_mpc.comm));
 }
 
 py::object RtKernelPy::ConvertToBF16(py::object input) {
@@ -671,20 +627,6 @@ void RtKernelPy::CodeGen(py::object pass_names) {
     workspace_size = kernel_.CodeGen();
   }
   workspace_ = runner_->Alloc(workspace_size);
-}
-
-void RtKernelPy::InitComm(int rank_id, int rank_size, const std::string &comm_type) {
-  int type_id;
-  if (comm_type == "hccl") {
-    type_id = Comm::kHccl;
-  } else if (comm_type == "dummy") {
-    type_id = Comm::kDummy;
-  } else {
-    type_id = Comm::kMemory;
-  }
-  g_mpc.rank_id = rank_id;
-  g_mpc.rank_size = rank_size;
-  g_mpc.comm.Init(rank_id, rank_size, type_id);
 }
 
 void RtKernelPy::Run() {
@@ -997,57 +939,6 @@ py::object RtKernelPy::Clone(py::object base, py::object remap) {
   return remap_out;
 }
 
-void RtKernelPy::Fork(int size, const std::string &comm_type) {
-  ASSERT(size <= static_cast<int>(sizeof(g_mpc.pids) / sizeof(pid_t)));
-  g_mpc.rank_size = size;
-  auto shm_size = 1024;
-  g_mpc.shmid = ::shmget(IPC_PRIVATE, shm_size, IPC_CREAT | 0600);
-  for (int i = 1; i < size; ++i) {
-    g_mpc.rank_id = i;
-    auto pid = ::fork();
-    ASSERT(pid >= 0);
-    if (pid == 0) {
-      goto INIT_COMM;
-    }
-    g_mpc.pids[i - 1] = pid;
-  }
-  g_mpc.rank_id = 0;
-INIT_COMM:
-  int rank_id = g_mpc.rank_id;
-  g_mpc.bars = (int64_t *)shmat(g_mpc.shmid, nullptr, 0);
-  g_mpc.bars[rank_id] = 0;
-  ERROR_CHECK(rt::SetDevice(rank_id));
-  g_mpc.comm.Init(rank_id, size);
-}
-
-void RtKernelPy::Join() {
-  // TODO: free g_mpc.comm
-  ::shmdt((void *)(g_mpc.bars));
-  if (g_mpc.rank_id > 0) {
-    ::exit(0);
-  }
-  for (int i = 0; i < g_mpc.rank_size - 1; ++i) {
-    ::wait(nullptr);
-  }
-  shmctl(g_mpc.shmid, IPC_RMID, nullptr);
-}
-
-void RtKernelPy::Barrier() {
-  if (g_mpc.rank_size > 1 && g_mpc.bars) {
-    auto cur_cnt = g_mpc.bars[g_mpc.rank_id] + 1;
-    g_mpc.bars[g_mpc.rank_id] = cur_cnt;
-    for (int i = 0; i < g_mpc.rank_size; ++i) {
-      while (g_mpc.bars[i] != cur_cnt) {
-        sleep(1);
-      }
-    }
-  }
-}
-
-int RtKernelPy::RankId() { return g_mpc.rank_id; }
-
-int RtKernelPy::RankSize() { return g_mpc.rank_size; }
-
 class DevicePy {
  public:
   static std::string Arch() {
@@ -1073,13 +964,8 @@ PYBIND11_MODULE(_dvm_py, m) {
          py::arg("type"), py::arg("axis") = 0, py::arg("gather_mode") = static_cast<int>(kElementGather))
     .def("slice_load", &RtKernelPy::SliceLoad, "load array")
     .def("stridedslice_load", &RtKernelPy::StridedSliceLoad, "load array")
-    .def("multi_load", &RtKernelPy::MultiLoad, "load array(for reducescatter)")
     .def("pad_store", &RtKernelPy::PadStore, "pad store array")
     .def("one_hot", &RtKernelPy::OneHot, "emit onehot op")
-    .def("allreduce", &RtKernelPy::AllReduce, "emit allreduce op")
-    .def("allgather", &RtKernelPy::AllGather, "emit allgather op")
-    .def("allgatherv2", &RtKernelPy::AllGatherV2, "emit allgatherv2 op")
-    .def("reducescatter", &RtKernelPy::ReduceScatter, "emit reducescatter op")
     .def("custom", &RtKernelPy::Custom, "custom op", py::arg("full_name"), py::arg("inputs"), py::arg("attrs") = py::none())
     .def("ext_out", &RtKernelPy::ExtOut, "get item from multi-output op")
     .def("convert_to_bf16", &RtKernelPy::ConvertToBF16, "convert f32 array to bf16 array")
@@ -1101,14 +987,8 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("run", &RtKernelPy::Run, "run kernel")
     .def("dry_run", &RtKernelPy::DryRun, "dry run vm")
     .def_static("reg_custom", &RtKernelPy::RegCustom, "register custom")
-    .def_static("init_comm", &RtKernelPy::InitComm, "init communicatior")
     .def_static("set_cube_store_type", &RtKernelPy::SetCubeStoreType, "set sync type")
-    .def_static("set_lazy_tuning", &RtKernelPy::SetLazyTuning, "set lazy tuning")
-    .def_static("fork", &RtKernelPy::Fork, "fork process", py::arg("size"), py::arg("comm_type") = "")
-    .def_static("join", &RtKernelPy::Join, "join process")
-    .def_static("barrier", &RtKernelPy::Barrier, "barrier process")
-    .def_static("rank_id", &RtKernelPy::RankId, "get current rank id")
-    .def_static("rank_size", &RtKernelPy::RankSize, "get current rank size");
+    .def_static("set_lazy_tuning", &RtKernelPy::SetLazyTuning, "set lazy tuning");
 
   (void)py::class_<DevicePy, std::shared_ptr<DevicePy>>(m, "Device")
     .def_static("arch", &DevicePy::Arch, "Get system architecture")

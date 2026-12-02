@@ -22,7 +22,6 @@
 #include "kernel.h"
 #include "xkernel.h"
 #include "gkernel.h"
-#include "comm.h"
 
 namespace dvm {
 namespace {
@@ -1074,29 +1073,6 @@ class MdSliceOp : public SliceOp {
   IntArrayRef *size_ref_;
 };
 
-class ReshapeRankOp : public ReshapeOp {
- public:
-  ReshapeRankOp(NDObject *input, const Communicator *comm) : ReshapeOp(input, nullptr), comm_(comm) {
-    shape_ref_ = input->shape_ref_;
-  }
-  void Normalize(std::vector<NDObject *> &run_ops) {
-    size_t last_idx = lhs_->nd_.size() - 1;
-    for (size_t i = 0; i < last_idx; ++i) {
-      ndd_.dims[i] = lhs_->nd_[i];
-    }
-    auto last_dim = lhs_->nd_[last_idx];
-    auto rank_size = comm_->GetRankSize();
-    if (last_dim != rank_size) {
-      ndd_.dims[last_idx] = last_dim / rank_size;
-      last_idx++;
-    }
-    ndd_.dims[last_idx] = rank_size;
-    ndd_.dims.resize(last_idx + 1);
-  }
-  NDObject *Clone(CloneHelper &h) override { return new ReshapeRankOp(h.GetClone(lhs_), comm_); }
-  const Communicator *comm_;
-};
-
 class OneHotAffine : public ReshapeOp {
  public:
   OneHotAffine(NDObject *input, int axis) : ReshapeOp(input, &dst_shape_), axis_(axis) {}
@@ -1189,38 +1165,6 @@ BFloat16::BFloat16(int32_t v) : BFloat16(static_cast<float>(v)) {}
 BFloat16::operator float() const { return ToFloat32(*this); }
 BFloat16::operator int32_t() const { return static_cast<int32_t>(ToFloat32(*this)); }
 
-Comm::~Comm() {
-  if (comm_) delete comm_;
-}
-
-bool Comm::Init(int rank_id, int rank_size, int comm_type, const uint32_t *group_ranks) {
-#ifndef DVM_ARCH_GPU
-  if (comm_) {
-    delete comm_;
-  }
-  if (comm_type == Comm::kMemory) {
-    comm_ = new MemoryComm(rank_id, rank_size, group_ranks);
-    if (!static_cast<MemoryComm *>(comm_)->Init()) return false;
-  } else if (comm_type == Comm::kHccl) {
-    // TODO: create hccl_comm
-    comm_ = new HcclComm(nullptr);
-  } else {
-    ASSERT(comm_type == Comm::kDummy);
-    comm_ = new DummyComm(rank_id, rank_size);
-  }
-#endif
-  return true;
-}
-
-void Comm::Init(void *hccl_comm) {
-#ifndef DVM_ARCH_GPU
-  if (comm_) {
-    delete comm_;
-  }
-  comm_ = new HcclComm(hccl_comm);
-#endif
-}
-
 Kernel::Kernel() : kernel_{nullptr} {}
 
 Kernel::Kernel(Kernel &other) : kernel_(other.kernel_) { other.kernel_ = nullptr; }
@@ -1298,12 +1242,6 @@ NDObject *Kernel::SliceLoad(void *addr, IntArrayRef *shape, IntArrayRef *start, 
 NDObject *Kernel::StridedSliceLoad(void *addr, IntArrayRef *shape, IntArrayRef *start, IntArrayRef *end, IntArrayRef *step,
                                    DataType type) {
   auto obj = new NDStridedSliceLoad(addr, shape, start, end, step, type);
-  kernel_->Append(obj);
-  return obj;
-}
-
-NDObject *Kernel::MultiLoad(void *addr, IntArrayRef *shape, DataType type, const Comm *comm) {
-  NDObject *obj = new NDMultiLoad(static_cast<uint8_t *>(addr), shape, type, comm->GetImpl());
   kernel_->Append(obj);
   return obj;
 }
@@ -1728,39 +1666,6 @@ NDObject **Kernel::Split(NDObject *input, int dim, int64_t split_size, size_t sp
     kernel_->Append(main->AddSibling());
   }
   return reinterpret_cast<NDObject **>(main->siblings_.data());
-}
-
-NDObject *Kernel::_AllReduce(int op_type, NDObject *input, const Comm *comm) {
-  NDObject *obj;
-  if (input->type_id_ == DataType::kBFloat16) {
-    obj = new AllReduceOp<true>(op_type, input, comm->GetImpl());
-  } else {
-    obj = new AllReduceOp<false>(op_type, input, comm->GetImpl());
-  }
-  kernel_->Append(obj);
-  return obj;
-}
-
-NDObject *Kernel::AllGather(NDObject *input, const Comm *comm) {
-  NDObject *obj = new AllGatherOp(input, comm->GetImpl());
-  kernel_->Append(obj);
-  return obj;
-}
-
-NDObject *Kernel::AllGatherV2(NDObject *input, const Comm *comm) {
-  NDObject *obj = new AllGatherV2Op(input, comm->GetImpl());
-  kernel_->Append(obj);
-  return obj;
-}
-
-NDObject *Kernel::ReduceScatter(NDObject *input, const Comm *comm) {
-  if (input->obj_id_ != ObjectType::kMultiLoad) {
-    input = new ReshapeRankOp(input, comm->GetImpl());
-    kernel_->Append(input);
-  }
-  NDObject *obj = new ReduceScatterOp(input, comm->GetImpl());
-  kernel_->Append(obj);
-  return obj;
 }
 
 NDObject *Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias) {

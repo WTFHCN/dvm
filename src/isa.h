@@ -65,11 +65,7 @@ enum vAccInsnID {
   V_LOAD_VIEW_X,
   V_LOAD_VIEW_TRANS,
   V_SLOAD,
-  V_MULTI_LOAD, // [c220]
   V_PINGPONG_LOAD,
-  V_PINGPONG_PEER_LOAD, // [c220]
-  V_PEER_LOAD, // [c220]
-  V_PEER_LOAD_MIX, // [c220]
   V_STORE,
   V_STORE_ATOMIC,
   V_STORE_ATOMIC_WRAP,
@@ -77,10 +73,6 @@ enum vAccInsnID {
   V_STORE_VIEW,
   V_STORE_VIEW_X,
   V_SSTORE,
-  V_STORE_AG,  // [c220] For AllGather
-  V_STORE_RS,  // [c220] For ReduceScatter
-  V_PEER_STORE, // [c220]
-  V_PEER_STORE_MIX, // [c220]
   V_ACCESS_NONE,
 };
 
@@ -240,12 +232,6 @@ enum vVisitID {
   V_VISIT_NONE,
 };
 
-enum CommType {
-  kCommAllReduce = 0,
-  kCommReduceScatter,
-  kCommAllGather,
-};
-
 enum vReduceOpType {
   V_RED_SUM = 0,
   V_RED_MAX,
@@ -307,12 +293,7 @@ enum vAtomicType {
 #define V_INTRA_UB_MIX_BACKWARD_ID 5
 #define V_INTRA_BLOCK_AIV_OFFSET 16
 
-// Comm related
-#define PEERMEM_FLAG_OFFSET (200 * 1024 * 1024)          // 200MB
-#define PEERMEM_TWOSHOT_OFFSET (100 * 1024 * 1024)       // 100MB
-#define PEERMEM_TWOSHOT_FLAG_OFFSET (202 * 1024 * 1024)  // 202MB
-#define CACHE_LINE_SIZE 512                              // 512 Byte
-#define PEERMEM_ATOMIC_OFFSET (PEERMEM_FLAG_OFFSET + 1024 * 512 + 32)
+#define CACHE_LINE_SIZE 512
 
 // common mask
 // ub address, loop ext, stride should not extent ub size limit
@@ -1533,77 +1514,6 @@ struct vGatherLoad {
   }
 };
 
-struct vMultiLoad {
-  enum { ROUND_OFFSET = 7 };
-  enum { RELOC_OFFSET = 1 };
-  enum { UNIQUEID_OFFSET = 6 };
-  __gm__ void *from;
-  uint64_t xn;
-  uint64_t multi_size{1};
-  uint64_t xbuf_size;
-  uint64_t gap{0};
-  uint64_t tile_stride;
-  uint64_t body_iter;
-  uint64_t tail_iter;
-  uint64_t iter_size;
-  uint64_t pad_size;
-  uint64_t round_rank;
-  __gm__ uint8_t *peer_mem;
-  __gm__ uint8_t *flag_mem;
-  uint64_t rank_id;
-  uint64_t pingpong{0};
-  uint64_t unique_id;
-  uint64_t tile_stride2;  // for PeerStore
-  // pc[0]: tile_stride(18) << 13 | c_xn(13)
-  // pc[1]: from
-  // pc[2]: round_rank(4) << 60 | pad_size(8) << 50 | iter_size(18) << 32 | tail_iter(16) << 16 | body_iter(16)
-  // pc[3]: gap(38) << 26 | xbuf_size(16) << 10 | multi_size(10)
-  // pc[4]: peer_mem
-  // pc[5]: flag_mem
-  // pc[6]: tile_stride2(18) << 38 | rank_id(4) << 34 | pingpong(2) << 32 | unique_id(32)
-  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vMultiLoad &op) {
-    op.tile_stride = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + 13, 18);
-    op.xn = vDeCompactX(vGetBitRange(head, V_M_HEAD_EXT_OFFSET, 13));
-    op.from = reinterpret_cast<__gm__ void *>(pc[1]);
-    uint64_t data = pc[2];
-    op.round_rank = data >> 60;
-    op.pad_size = (data >> 50) & 0xfful;
-    op.iter_size = (data >> 32) & 0x3fffful;
-    op.tail_iter = (data >> 16) & 0xfffful;
-    op.body_iter = data & 0xfffful;
-    op.multi_size = pc[3] & 0x3fful;
-    op.xbuf_size = (pc[3] >> 10) & 0xfffful;
-    op.gap = pc[3] >> 26;
-    op.peer_mem = reinterpret_cast<__gm__ uint8_t *>(pc[4]);
-    op.flag_mem = reinterpret_cast<__gm__ uint8_t *>(pc[5]);
-    data = pc[6];
-    op.rank_id = (data >> 34) & 0xful;
-    op.pingpong = (data >> 32) & 0x3ul;
-    op.unique_id = data & 0xfffffffful;
-    op.tile_stride2 = data >> 38;
-  }
-  __aicore_inline__ void PingPongSwitch(bcodeptr_t pc) {
-    auto &data = pc[6];
-    data ^= ((data >> 32) & 1ul) << 33;
-    data ^= 1ul << 32;
-  }
-  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vMultiLoad &op, const uint64_t *rounds) {
-    uint64_t round_size = (op.round_rank + 1) / 2;
-    uint64_t size = vMultiLoad::ROUND_OFFSET + round_size;
-    pc[0] = vMakeAccHead(id, op.tile_stride << 13 | vCompactX(op.xn), size);
-    pc[1] = reinterpret_cast<uint64_t>(op.from);
-    pc[2] = op.round_rank << 60 | op.pad_size << 50 | op.iter_size << 32 | op.tail_iter << 16 | op.body_iter;
-    for (uint64_t i = 0; i < round_size; ++i) {
-      pc[vLoad::ROUND_OFFSET + i] = rounds[i];
-    }
-    pc[3] = op.gap << 26 | op.xbuf_size << 10 | op.multi_size;
-    pc[4] = reinterpret_cast<uint64_t>(op.peer_mem);
-    pc[5] = reinterpret_cast<uint64_t>(op.flag_mem);
-    pc[6] = op.tile_stride2 << 38 | op.rank_id << 34 | 0x1ul;
-    return size;
-  }
-};
-
 struct vPingPongLoad {
   enum { ROUND_OFFSET = 4 };
   enum { RELOC_OFFSET = 1 };
@@ -1645,54 +1555,6 @@ struct vPingPongLoad {
     pc[3] = op.pingpong_stride << 32 | op.pingpong;
     for (uint64_t i = 0; i < round_size; ++i) {
       pc[vPingPongLoad::ROUND_OFFSET + i] = rounds[i];
-    }
-    return size;
-  }
-};
-
-struct vPingPongPeerLoad {
-  enum { ROUND_OFFSET = 6 };
-  enum { UNIQUEID_OFFSET = 5 };
-  enum { SHARD_OFFSET = 4 };
-  vPingPongLoad base;
-  uint64_t peer_mem_offset;
-  uint64_t unique_id;
-  uint64_t event_id{0};
-  bool set_flag{false};
-  bool wait_flag{false};
-  uint64_t shard_rel;
-  __bcode__ int32_t *__restrict__ step_addr;
-  // pc[0]: tile_stride(18) << 13 | c_xn(13)
-  // pc[1]: from
-  // pc[2]: round_rank(4) << 60 | pad_size(8) << 50 | iter_size(18) << 32 | tail_iter(16) << 16 | body_iter(16)
-  // pc[3]: pingpong_stride(32) << 32 | pingpong(16)
-  // pc[4]: peer_mem_offset(32) << 32 | wait_flag(1) << 16 | set_flag(1) << 15 | event_id(3) << 12 | shard_rel(12)
-  // pc[5]: step(32) << 32 | unique_id(32)
-  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vPingPongPeerLoad &op) {
-    vPingPongLoad::Decode(pc, head, op.base);
-    uint64_t data = pc[4];
-    op.peer_mem_offset = data >> 32;
-    op.event_id = (data >> 12) & 0x7ul;
-    op.set_flag = (data >> 15) & 0x1ul;
-    op.wait_flag = (data >> 16) & 0x1ul;
-    op.shard_rel = data & 0xffful;
-    op.step_addr = reinterpret_cast<__bcode__ int32_t *>(pc) + 11;
-    op.unique_id = pc[5] & 0xfffffffful;
-  }
-  __aicore_inline__ void PingPongSwitch(bcodeptr_t pc) { pc[3] ^= 0x1ul; }
-  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vPingPongPeerLoad &op, const uint64_t *rounds) {
-    uint64_t round_size = (op.base.round_rank + 1) / 2;
-    uint64_t size = vPingPongPeerLoad::ROUND_OFFSET + round_size;  // Do we need round?
-    pc[0] = vMakeAccHead(id, op.base.tile_stride << 13 | vCompactX(op.base.xn), size);
-    pc[1] = reinterpret_cast<uint64_t>(op.base.from);
-    pc[2] = op.base.round_rank << 60 | op.base.pad_size << 50 | op.base.iter_size << 32 | op.base.tail_iter << 16 |
-            op.base.body_iter;
-    pc[3] = op.base.pingpong_stride << 32 | (op.base.pingpong & 0xfffful);
-    pc[4] = (op.peer_mem_offset & 0xfffffffful) << 32 | uint64_t(op.wait_flag) << 16 | uint64_t(op.set_flag) << 15 |
-            op.event_id << 12;
-    pc[5] = 0x1ul << 32 | 0x1ul;
-    for (uint64_t i = 0; i < round_size; ++i) {
-      pc[vPingPongPeerLoad::ROUND_OFFSET + i] = rounds[i];
     }
     return size;
   }
@@ -1869,87 +1731,6 @@ struct vStoreAtomicW {
   }
 };
 
-// [iter_num/iter_tail, iter_size+pad_size]
-struct vStoreRS {
-  enum { RELOC_OFFSET = 2 };
-  enum { ROUND_OFFSET = 3 };
-  uint64_t to;
-  uint64_t xn;
-  uint64_t iter_size;
-  uint64_t pad_size;
-  uint64_t iter_num;
-  uint64_t iter_tail;
-  uint64_t tile_stride;
-  uint64_t round_rank;
-  uint64_t rank_id;
-  // pc[0]: rank_id(4) << 29 | iter_tail(16) << 13 | c_xn(13)
-  // pc[1]: round_rank(4) << 60 | pad_size(8) << 52 | iter_size(18) << 34 | tile_stride(18) << 16 |
-  //        iter_num(16)
-  // pc[2]: to
-  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vStoreRS &op) {
-    op.iter_tail = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS, 16);
-    op.xn = vDeCompactX(vGetBitRange(head, V_M_HEAD_EXT_OFFSET, V_C_X_BITS));
-    op.rank_id = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS + 16, 4);
-    uint64_t data = pc[1];
-    op.round_rank = data >> 60;
-    op.pad_size = (data >> 52) & 0xfful;
-    op.iter_size = (data >> 34) & 0x3fffful;
-    op.tile_stride = (data >> 16) & 0x3fffful;
-    op.iter_num = data & 0xfffful;
-    op.to = pc[2];
-  }
-  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vStoreRS &op, const uint64_t *rounds) {
-    uint64_t round_size = (op.round_rank + 1) / 2;
-    uint64_t size = vStoreAtomic::ROUND_OFFSET + round_size;
-    uint64_t ext = op.rank_id << 29 | op.iter_tail << 13 | vCompactX(op.xn);
-    pc[0] = vMakeAccHead(id, ext, size);
-    pc[1] = op.round_rank << 60 | op.pad_size << 52 | op.iter_size << 34 | op.tile_stride << 16 | op.iter_num;
-    pc[2] = op.to;
-    for (uint64_t i = 0; i < round_size; ++i) {
-      pc[vStoreAtomic::ROUND_OFFSET + i] = rounds[i];
-    }
-    return size;
-  }
-};
-
-struct vStoreAG {
-  enum { RELOC_OFFSET = 1 };
-  uint64_t to;
-  uint64_t xn;  // the first ub addr
-  uint64_t xbuf_size;
-  uint64_t iter_size;
-  uint64_t pad_size;
-  uint64_t iter_num;
-  uint64_t iter_tail;
-  uint64_t tile_stride;
-  uint64_t rank_id;
-  uint64_t rank_size;
-  uint64_t shard_stride;  // all the data of one rank is a shard
-  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vStoreAG &op) {
-    op.xn = vDeCompactX(vGetBitRange(head, V_M_HEAD_EXT_OFFSET, V_C_X_BITS));
-    op.rank_size = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS + 11, 5);
-    op.rank_id = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS + 16, 5);
-    op.to = pc[1];
-    op.pad_size = (pc[2] >> 52) & 0xfful;
-    op.iter_size = (pc[2] >> 34) & 0x3fffful;
-    op.tile_stride = (pc[2] >> 16) & 0x3fffful;
-    op.iter_num = pc[2] & 0xfffful;
-    op.iter_tail = pc[3] >> 32;
-    op.xbuf_size = pc[3] & 0xfffffffful;
-    op.shard_stride = pc[4];
-  }
-  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vStoreAG &op) {
-    uint64_t size = 5;
-    uint64_t ext = op.rank_id << 29 | op.rank_size << 24 | vCompactX(op.xn);
-    pc[0] = vMakeAccHead(id, ext, size);
-    pc[1] = op.to;
-    pc[2] = op.pad_size << 52 | op.iter_size << 34 | op.tile_stride << 16 | op.iter_num;
-    pc[3] = op.iter_tail << 32 | op.xbuf_size;
-    pc[4] = op.shard_stride;
-    return size;
-  }
-};
-
 #define V_INSN_SIZE_MAX (4 * sizeof(uint64_t))
 
 #define V_CUBE_FLAG_TRANS_A (1ul << 4)
@@ -1960,7 +1741,6 @@ struct vStoreAG {
 #define V_CUBE_FLAG_ATOMIC_ADD (1ul << 9)
 #define V_CUBE_FLAG_WITH_BIAS (1ul << 10)
 #define V_CUBE_FLAG_BIAS_FP32 (1ul << 11)
-#define V_CUBE_FLAG_PEER_STORE (1ul << 12)
 #define V_CUBE_FLAG_GROUPED_LIST (1ul << 13)
 #define V_CUBE_FLAG_GROUP_K (1ul << 14)
 #define V_CUBE_FLAG_DIS_UNITFLAG (1ul << 16)
@@ -2013,8 +1793,7 @@ struct vCubeOp {
   uint64_t offset_a, offset_b;
   // for aiv
   uint64_t gm_pos;
-  uint32_t unique_id;
-  uint32_t rank_size;
+  uint32_t tuning_index;
 
   __aicore_inline__ uint64_t UbInfoEncode(uint64_t xbuf, uint64_t subtile0, uint64_t subtile1) {
     return xbuf << 32 | subtile0 << 16 | subtile1;
@@ -2100,74 +1879,6 @@ struct vPipeCubeOp {
     wait_step = (step >> 16) & 0xfffful;
     wait_prod_num = (step >> 32) & 0xfffful;
     uid = step >> 48;
-  }
-};
-
-// peer memory <-> ub
-struct vPeerDMA {
-  enum { ROUND_OFFSET = 5 };
-  enum { UNIQUEID_OFFSET = 4 };
-  __gm__ uint8_t *peer_mem;
-  __gm__ uint8_t *flag_mem;  // used to do softsync
-  uint64_t rank_id{0};       // used to skip execute
-  uint64_t comm_type{0};     // CommType
-  uint64_t xn;
-  uint64_t tile_stride;
-  uint64_t lenburst;
-  uint64_t tail_lenburst;
-  uint64_t round_rank{0};
-  uint64_t unique_id;
-
-  uint64_t pingpong;
-  uint64_t event_id{0};
-  bool set_flag{false};
-  bool wait_flag{false};
-  // pc[0]: round_rank(4) << 20 | xn(18)
-  // pc[1]: peer_mem
-  // pc[2]: tile_stride(32) << 32 | tail_lenburst(16) << 16 | lenburst(16)
-  // pc[3]: flag_mem
-  // pc[4]: comm_type(2) << 43 | rank_id(4) << 39 | pingpong(2) << 37 | wait_flag(1) << 36 | set_flag(1) << 35 |
-  //        event_id(3) << 32 | unique_id(32)
-  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vPeerDMA &op) {
-    op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
-    op.round_rank = (head >> (V_M_HEAD_EXT_OFFSET + 20)) & 0xful;
-    op.peer_mem = reinterpret_cast<__gm__ uint8_t *>(pc[1]);
-    uint64_t data = pc[2];
-    op.lenburst = data & 0xfffful;
-    op.tail_lenburst = (data >> 16) & 0xfffful;
-    op.tile_stride = data >> 32;
-    op.flag_mem = reinterpret_cast<__gm__ uint8_t *>(pc[3]);
-    op.unique_id = pc[4] & 0xfffffffful;
-    op.event_id = (pc[4] >> 32) & 0x7ul;
-    op.set_flag = (pc[4] >> 35) & 0x1ul;
-    op.wait_flag = (pc[4] >> 36) & 0x1ul;
-    op.pingpong = (pc[4] >> 37) & 0x3ul;
-    op.rank_id = (pc[4] >> 39) & 0xful;
-    op.comm_type = (pc[4] >> 43) & 0x3ul;
-  }
-  __aicore_inline__ void PingPongSwitch(bcodeptr_t pc) {
-    auto &data = pc[4];
-    data ^= ((data >> 37) & 1ul) << 38;
-    data ^= 1ul << 37;
-  }
-  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vPeerDMA &op, const uint64_t *rounds) {
-    uint64_t round_size = (op.round_rank + 1) / 2;
-    uint64_t size = vPeerDMA::ROUND_OFFSET + round_size;
-    pc[0] = vMakeAccHead(id, op.round_rank << 20 | op.xn, size);
-    pc[1] = reinterpret_cast<uint64_t>(op.peer_mem);
-    pc[2] = op.tile_stride << 32 | op.tail_lenburst << 16 | op.lenburst;
-    pc[3] = reinterpret_cast<uint64_t>(op.flag_mem);
-    pc[4] = op.comm_type << 43 | op.rank_id << 39 | op.event_id << 32 | 0x1ul;
-    if (op.set_flag) {
-      pc[4] |= 0x1ul << 35;
-    }
-    if (op.wait_flag) {
-      pc[4] |= 0x1ul << 36;
-    }
-    for (uint64_t i = 0; i < round_size; ++i) {
-      pc[vPeerDMA::ROUND_OFFSET + i] = rounds[i];
-    }
-    return size;
   }
 };
 
