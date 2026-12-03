@@ -87,6 +87,39 @@ def test_clone_vector_dyn_bind_load(view_load):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("remap", [False, True])
+def test_clone_dynamic_refs(remap):
+    t = Tester("vector:dyn")
+    x = t.load([], "float32")
+    dims = t.int_array()
+    scale = t.scalar()
+    dims.update([0])
+    scale.update(2.0)
+    out = t.store(t.sum(t.mul(x, scale), dims, True))
+    a = np.arange(4 * 32, dtype=np.float32).reshape(4, 32)
+    t.input(x, a)
+    t.run()
+
+    cloned = Tester("vector:dyn")
+    if remap:
+        cx, co, dims1, scale1, dims2, scale2 = cloned.clone(t, [x, out, dims, scale, dims, scale])
+        assert dims1 is dims2
+        assert scale1 is scale2
+        dims1.update([1])
+        scale2.update(3.0)
+        expect = (a * 3).sum(axis=1, keepdims=True)
+    else:
+        cx, co = cloned.clone(t, [x, out])
+        dims.update([1])
+        scale.update(3.0)
+        expect = (a * 2).sum(axis=0, keepdims=True)
+
+    cloned.input(cx, a)
+    cloned.run()
+    np.testing.assert_array_equal(cloned.output(co), expect)
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_clone_vector_spec():
     t = Tester("vector:spec")
     a = np.random.normal(0, 1, [10, 6000]).astype(np.float32)

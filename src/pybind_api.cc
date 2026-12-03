@@ -918,18 +918,70 @@ void RtKernelPy::Reset() {
     }
     shape_.clear();
     shape_vec_.clear();
+    owned_shape_refs_.clear();
+    owned_scalars_.clear();
   }
 }
 
 py::object RtKernelPy::Clone(py::object base, py::object remap) {
   struct _CloneHelper : public CloneHelper {
-    IntArrayRef *GetClone(IntArrayRef *shape) override {
-      auto it = ref_map_.find(shape);
-      return it != ref_map_.end() ? static_cast<IntArrayRef *>(it->second) : shape;
+    using ShapePtr = std::shared_ptr<IntArrayRefPy>;
+
+    _CloneHelper(std::vector<ShapePtr> &shapes, std::vector<ScalarRefPyPtr> &scalars)
+        : owned_shapes_(shapes), owned_scalars_(scalars) {}
+
+    IntArrayRef *SaveShape(IntArrayRef *shape, const ShapePtr &clone) {
+      owned_shapes_.push_back(clone);
+      auto ref = clone->Get();
+      ref_map_[shape] = ref;
+      return ref;
     }
+
+    ScalarRef *SaveScalar(ScalarRef *scalar, const ScalarRefPyPtr &clone) {
+      owned_scalars_.push_back(clone);
+      auto ref = &clone->data_;
+      ref_map_[scalar] = ref;
+      return ref;
+    }
+
+    IntArrayRef *GetClone(IntArrayRef *shape) override {
+      if (shape == nullptr) return nullptr;
+      auto it = ref_map_.find(shape);
+      if (it != ref_map_.end()) return static_cast<IntArrayRef *>(it->second);
+
+      std::vector<int64_t> values;
+      if (shape->size != 0) {
+        EXCEPTION_IF(shape->data == nullptr, "invalid shape reference");
+        values.assign(shape->data, shape->data + shape->size);
+      }
+      return SaveShape(shape, std::make_shared<IntArrayRefPy>(values));
+    }
+
     ScalarRef *GetClone(ScalarRef *scalar) override {
+      if (scalar == nullptr) return nullptr;
       auto it = ref_map_.find(scalar);
-      return it != ref_map_.end() ? static_cast<ScalarRef *>(it->second) : scalar;
+      if (it != ref_map_.end()) return static_cast<ScalarRef *>(it->second);
+
+      auto clone = std::make_shared<ScalarRefPy>();
+      clone->data_ = *scalar;
+      return SaveScalar(scalar, clone);
+    }
+
+    // Explicit remaps keep the existing semantics of a fresh, updateable ref.
+    py::object Remap(IntArrayRef *shape) {
+      auto it = remapped_.find(shape);
+      if (it != remapped_.end()) return it->second;
+      auto clone = std::make_shared<IntArrayRefPy>();
+      SaveShape(shape, clone);
+      return remapped_.emplace(shape, py::cast(clone)).first->second;
+    }
+
+    py::object Remap(ScalarRef *scalar) {
+      auto it = remapped_.find(scalar);
+      if (it != remapped_.end()) return it->second;
+      auto clone = std::make_shared<ScalarRefPy>();
+      SaveScalar(scalar, clone);
+      return remapped_.emplace(scalar, py::cast(clone)).first->second;
     }
     NDObject *GetClone(NDObject *op) override {
       auto it = op_map_.find(op);
@@ -938,8 +990,11 @@ py::object RtKernelPy::Clone(py::object base, py::object remap) {
     void SetClone(NDObject *op, NDObject *clone) override { op_map_[op] = clone; }
     std::unordered_map<NDObject *, NDObject *> op_map_;
     std::unordered_map<void *, void *> ref_map_;
+    std::unordered_map<void *, py::object> remapped_;
+    std::vector<ShapePtr> &owned_shapes_;
+    std::vector<ScalarRefPyPtr> &owned_scalars_;
   };
-  _CloneHelper helper;
+  _CloneHelper helper(owned_shape_refs_, owned_scalars_);
   RtKernelPy *other = base.cast<RtKernelPyPtr>().get();
   for (auto &load : other->loads_) {
     auto &info = loads_.emplace_back();
@@ -958,14 +1013,10 @@ py::object RtKernelPy::Clone(py::object base, py::object remap) {
   for (size_t i = 0; i < remap_size; ++i) {
     if (py::isinstance<IntArrayRefPy>(remap_list[i])) {
       auto base = remap_list[i].cast<std::shared_ptr<IntArrayRefPy>>()->Get();
-      auto ref = std::make_shared<IntArrayRefPy>();
-      helper.ref_map_[base] = ref->Get();
-      remap_out[i] = py::cast(ref);
+      remap_out[i] = helper.Remap(base);
     } else if (py::isinstance<ScalarRefPy>(remap_list[i])) {
       auto base = remap_list[i].cast<std::shared_ptr<ScalarRefPy>>();
-      auto ref = std::make_shared<ScalarRefPy>();
-      helper.ref_map_[&base->data_] = &ref->data_;
-      remap_out[i] = py::cast(ref);
+      remap_out[i] = helper.Remap(&base->data_);
     }
   }
   for (auto ref : other->shape_) {

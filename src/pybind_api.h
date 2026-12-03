@@ -111,6 +111,7 @@ class RtKernelPy : public KernelPy {
   void PrepareStore(StoreInfo &info);
   std::vector<std::vector<int64_t>> shape_vec_;
   std::vector<IntArrayRef *> shape_;
+  std::vector<std::shared_ptr<IntArrayRefPy>> owned_shape_refs_;
   std::vector<LoadInfo> loads_;
   std::vector<StoreInfo> stores_;
   std::vector<std::vector<float>> f32s_;      // store f32 converted from bf16
