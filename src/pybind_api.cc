@@ -727,7 +727,9 @@ void RtKernelPy::Run() {
   }
   auto ret = runner_->Run(kernel_, workspace_, true);
   if (ret != 0) {
-    // Keep detailed graph and bytecode dumps opt-in via the explicit debug APIs.
+    std::cerr << kernel_.DumpR() << std::endl;
+    std::cerr << kernel_.Dump() << std::endl;
+    std::cerr << kernel_.Das() << std::endl;
     std::string err = "Kernel Execute Exception:" + std::to_string(ret);
     DvmException(err.c_str());
   }

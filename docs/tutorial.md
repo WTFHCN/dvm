@@ -349,7 +349,6 @@ z = my_add(x, y)
 
 对于独立 Python 包中动态 Shape 的图模式 Kernel（如默认 split），每次调用在将结果复制回 Host 后自动回收本次调用的设备 I/O 与 workspace；返回的 NumPy 数组仍由调用者持有。
 底层 `PyKernel.reset()` 只释放本 Kernel 的运行时内存，并使已生成的代码失效；再次执行前需要重新绑定输入并进行 CodeGen。Eager Kernel 的 reset 还会清空构图信息。
-执行异常默认只报告错误信息，不自动输出图结构或反汇编。需要调试时可显式使用 `dump_r()`、`dump()`、`das()`，并妥善处理调试输出。
 
 ## 6. Debug调测
 
