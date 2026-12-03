@@ -19,6 +19,7 @@
 #include <sys/shm.h>
 #include <dlfcn.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <unordered_map>
 #include <memory>
@@ -153,15 +154,22 @@ std::pair<KernelType, uint32_t> ParseKernelType(const std::string &ker_type) {
   return std::make_pair(it->second, flags);
 }
 
+uint64_t NextIOOwnerId() {
+  static std::atomic<uint64_t> next{1};
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 template <typename T>
-T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
-  for (auto &info : infos) {
-    if (info.op == op) {
-      return info;
+T &FindVectorInfo(std::vector<T> &infos, const py::object &obj, uint64_t owner_id) {
+  auto handle = obj.cast<NDOpPyPtr>();
+  if (handle && handle->OwnerId() == owner_id && handle->Get() != nullptr) {
+    for (auto &info : infos) {
+      if (info.op == handle->Get()) {
+        return info;
+      }
     }
   }
-  ASSERT(0);
-  return infos.front();
+  throw py::value_error("I/O handle does not belong to this kernel or has the wrong role");
 }
 
 struct MpCtx {
@@ -181,6 +189,7 @@ class KernelRunner : public WsAllocator {
   using StoreInfo = RtKernelPy::StoreInfo;
 
   virtual ~KernelRunner() {}
+  virtual void Activate() {}
   virtual void AllocLoad(const py::buffer_info &buf, LoadInfo &load) = 0;
   virtual void AllocStore(StoreInfo &store) = 0;
   virtual void Release(void *) {}
@@ -192,9 +201,10 @@ class KernelRunner : public WsAllocator {
   void *stream_{nullptr};
 };
 
-class DevRunner : public KernelRunner {
+// Share the stream, but keep each kernel's allocations in its own runner.
+class DevStream {
  public:
-  DevRunner(int dev_id) {
+  explicit DevStream(int dev_id) {
 #ifdef VK_SIM_MODEL
     // Since CANN 8.5, Python must preload this library before runtime-related code can run correctly.
     void *handle = dlopen("libruntime_camodel.so", RTLD_NOW | RTLD_GLOBAL);
@@ -209,45 +219,68 @@ class DevRunner : public KernelRunner {
     ERROR_CHECK(rt::CreateStream(&stream_));
     dev_id_ = dev_id;
   }
-  ~DevRunner() override {
-    Reset();
-    rt::DestroyStream(stream_);
+  ~DevStream() {
+    if (Activate() == 0) {
+      (void)rt::DestroyStream(stream_);
+    }
   }
+
+  int Activate() const {
+    int current_device = -1;
+    if (rt::GetDevice(&current_device) == 0 && current_device == dev_id_) {
+      return 0;
+    }
+    return rt::SetDevice(dev_id_);
+  }
+
+  void *stream_{nullptr};
+  int dev_id_{0};
+};
+
+class DevRunner : public KernelRunner {
+ public:
+  explicit DevRunner(std::shared_ptr<DevStream> dev) : dev_(std::move(dev)) { stream_ = dev_->stream_; }
+  ~DevRunner() override { Reset(); }
+  void Activate() override { ERROR_CHECK(dev_->Activate()); }
 
   void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
     size_t size = buf.itemsize * buf.size;
-    if (size == 0) return;
-    ERROR_CHECK(rt::Malloc(&load.dev, size));
-    ERROR_CHECK(rt::MemToDev(load.dev, buf.ptr, size));
-    dev_mem_.push_back(load.dev);
+    load.dev = Alloc(size);
+    if (size > 0) {
+      ERROR_CHECK(rt::MemToDev(load.dev, buf.ptr, size));
+    }
   }
 
   void AllocStore(StoreInfo &store) override {
-    if (store.size == 0) return;
+    if (store.size == 0) {
+      store.dev = nullptr;
+      return;
+    }
     auto buf = store.host.request();
     const uint64_t reserve_mem = 512;
-    ERROR_CHECK(rt::Malloc(&store.dev, store.size + reserve_mem));
+    store.dev = Alloc(store.size + reserve_mem);
     if (store.clear_mem || store.set_host) {
       std::memset(buf.ptr, 0, store.size);
       ERROR_CHECK(rt::MemToDev(store.dev, buf.ptr, store.size));
     }
-    dev_mem_.push_back(store.dev);
   }
 
   void *Alloc(size_t size) override {
-    void *ws = nullptr;
-    if (size > 0) {
-      ERROR_CHECK(rt::Malloc(&ws, size));
-      dev_mem_.push_back(ws);
+    if (size == 0) return nullptr;
+    // Register allocations before a subsequent copy or codegen can fail.
+    dev_mem_.push_back(nullptr);
+    if (rt::Malloc(&dev_mem_.back(), size) != 0) {
+      dev_mem_.pop_back();
+      DvmException("rt::Malloc failed");
     }
-    return ws;
+    return dev_mem_.back();
   }
 
   void Release(void *mem) override {
     auto iter = std::find(dev_mem_.begin(), dev_mem_.end(), mem);
-    if (iter == dev_mem_.end()) return;
-    rt::Free(mem);
-    dev_mem_.erase(iter);
+    if (iter != dev_mem_.end() && rt::Free(mem) == 0) {
+      dev_mem_.erase(iter);
+    }
   }
 
   int Run(Kernel &kernel, void *workspace, bool sync) override {
@@ -260,20 +293,23 @@ class DevRunner : public KernelRunner {
   }
 
   void Reset() override {
-    for (auto mem : dev_mem_) {
-      (void)rt::Free(mem);
-    }
-    dev_mem_.clear();
+    if (dev_mem_.empty() || dev_->Activate() != 0) return;
+    // A partially failed launch may still have submitted work.
+    (void)rt::SynchronizeStream(stream_);
+    auto end = std::remove_if(dev_mem_.begin(), dev_mem_.end(), [](void *mem) { return rt::Free(mem) == 0; });
+    dev_mem_.erase(end, dev_mem_.end());
   }
 
+ private:
+  std::shared_ptr<DevStream> dev_;
   std::vector<void *> dev_mem_;
-  int dev_id_{0};
 };
 
 void DryLaunch(Code *code, void *workspace, void *stream, uint64_t core_idx, bool is_cube);
 class DryRunner : public KernelRunner {
  public:
   DryRunner(int core_id) : core_id_(core_id) {}
+  ~DryRunner() override { Reset(); }
   void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override { load.dev = buf.ptr; }
   void AllocStore(StoreInfo &store) override {
     auto buf = store.host.request();
@@ -285,8 +321,13 @@ class DryRunner : public KernelRunner {
   void *Alloc(size_t size) override {
     void *ws = nullptr;
     if (size > 0) {
+      host_mem_.push_back(nullptr);
       ws = std::malloc(size);
-      host_mem_.push_back(ws);
+      if (ws == nullptr) {
+        host_mem_.pop_back();
+        throw std::bad_alloc();
+      }
+      host_mem_.back() = ws;
     }
     return ws;
   }
@@ -360,55 +401,38 @@ class DasRunner : public KernelRunner {
 
 class RunnerManager {
  public:
-  ~RunnerManager() {
-    delete dev_;
-    delete dry_;
-    delete das_;
-  }
-
   static RunnerManager &Instance() {
     static RunnerManager mng;
     return mng;
   }
 
-  void ResetDevRuner() {
-    delete dev_;
-    dev_ = nullptr;
-  }
+  void ResetDevStream() { streams_.clear(); }
 
-  KernelRunner *Get(const std::string type, int dev_id) {
+  std::unique_ptr<KernelRunner> Create(const std::string &type, int dev_id) {
     if (type == "dev") {
-      if (dev_) {
-        if (dev_->dev_id_ == dev_id) {
-          return dev_;
-        }
-        delete dev_;
+      auto iter = streams_.find(dev_id);
+      if (iter == streams_.end()) {
+        auto stream = std::make_shared<DevStream>(dev_id);
+        iter = streams_.emplace(dev_id, std::move(stream)).first;
       }
-      dev_ = new DevRunner(dev_id);
-      return dev_;
+      auto runner = std::make_unique<DevRunner>(iter->second);
+      runner->Activate();
+      return runner;
     } else if (type == "dry") {
-      if (!dry_) {
-        dry_ = new DryRunner(dev_id);
-      }
-      return dry_;
+      return std::make_unique<DryRunner>(dev_id);
     } else if (type == "das") {
-      if (!das_) {
-        das_ = new DasRunner();
-      }
-      return das_;
+      return std::make_unique<DasRunner>();
     }
-    ASSERT(0);
-    return nullptr;
+    DvmException("invalid runner type");
   }
 
  private:
-  DevRunner *dev_;
-  DryRunner *dry_;
-  DasRunner *das_;
+  std::unordered_map<int, std::shared_ptr<DevStream>> streams_;
 };
 
 RtKernelPy::RtKernelPy(const std::string &ker_type, const std::string &run_type, int dev_id) {
-  runner_ = RunnerManager::Instance().Get(run_type, dev_id);
+  io_owner_id_ = NextIOOwnerId();
+  runner_ = RunnerManager::Instance().Create(run_type, dev_id);
   auto [type, flags] = ParseKernelType(ker_type);
   kernel_.Reset(type, flags);
 }
@@ -420,7 +444,7 @@ RtKernelPy::~RtKernelPy() {
   }
   runner_->Reset();
 #ifdef VK_SIM_MODEL
-  RunnerManager::Instance().ResetDevRuner();
+  RunnerManager::Instance().ResetDevStream();
 #endif
   for (auto *ref : shape_) {
     delete ref;
@@ -613,6 +637,8 @@ void RtKernelPy::Tile(int start, int end, int64_t num, int64_t factor) {
 }
 
 void RtKernelPy::CodeGen(py::object pass_names) {
+  codegen_ready_ = false;
+  runner_->Activate();
   class _PassOptimizer : public pass::PassOptimizer {
    public:
     _PassOptimizer(py::list pass_list) : names_(pass_list.cast<std::vector<std::string>>()) {
@@ -660,7 +686,8 @@ void RtKernelPy::CodeGen(py::object pass_names) {
       PrepareStore(info);
       relocs.emplace_back(info.op, info.dev);
     }
-    kernel_.CodeGen(relocs.data(), relocs.size(), runner_);
+    kernel_.CodeGen(relocs.data(), relocs.size(), runner_.get());
+    codegen_ready_ = true;
     return;
   }
   uint64_t workspace_size;
@@ -671,6 +698,7 @@ void RtKernelPy::CodeGen(py::object pass_names) {
     workspace_size = kernel_.CodeGen();
   }
   workspace_ = runner_->Alloc(workspace_size);
+  codegen_ready_ = true;
 }
 
 void RtKernelPy::InitComm(int rank_id, int rank_size, const std::string &comm_type) {
@@ -687,22 +715,27 @@ void RtKernelPy::InitComm(int rank_id, int rank_size, const std::string &comm_ty
   g_mpc.comm.Init(rank_id, rank_size, type_id);
 }
 
+void RtKernelPy::CheckCodeReady() const {
+  EXCEPTION_IF(!codegen_ready_, "codegen is required before executing the kernel");
+}
+
 void RtKernelPy::Run() {
+  CheckCodeReady();
+  runner_->Activate();
   if (!kernel_.GetImpl()->IsSplit()) {
     PrepareIO();
   }
   auto ret = runner_->Run(kernel_, workspace_, true);
   if (ret != 0) {
-    std::cerr << kernel_.DumpR() << std::endl;
-    std::cerr << kernel_.Dump() << std::endl;
-    std::cerr << kernel_.Das() << std::endl;
+    // Keep detailed graph and bytecode dumps opt-in via the explicit debug APIs.
     std::string err = "Kernel Execute Exception:" + std::to_string(ret);
     DvmException(err.c_str());
   }
 }
 
 void RtKernelPy::DryRun(int core_idx, bool cube_core) {
-  static_cast<DryRunner *>(runner_)->DryRun(kernel_, workspace_, core_idx, cube_core);
+  CheckCodeReady();
+  static_cast<DryRunner *>(runner_.get())->DryRun(kernel_, workspace_, core_idx, cube_core);
 }
 
 void RtKernelPy::RegCustom(const std::string &nspace, const std::string &so_path, const std::string &bin_path) {
@@ -750,6 +783,8 @@ py::object RtKernelPy::Custom(const std::string &full_name, py::object inputs, p
 }
 
 py::object RtKernelPy::Perf() {
+  CheckCodeReady();
+  runner_->Activate();
   // warm up
   if (!kernel_.GetImpl()->IsSplit()) {
     PrepareIO();
@@ -768,6 +803,8 @@ py::object RtKernelPy::Perf() {
 }
 
 py::object RtKernelPy::Msprof(const std::string &path, int64_t test_num, const std::string &metric) {
+  CheckCodeReady();
+  runner_->Activate();
   ProfileMgr mgr(path, metric);
   if (kernel_.GetImpl()->IsSplit()) {
     runner_->Run(kernel_, workspace_, true);
@@ -806,12 +843,14 @@ py::object RtKernelPy::Msprof(const std::string &path, int64_t test_num, const s
 
 void RtKernelPy::MsprofStart(const std::string &path, const std::string &metric) {
   EXCEPTION_IF(profile_mgr_ != nullptr, "msprof has already started");
+  runner_->Activate();
   profile_mgr_ = new ProfileMgr(path, metric);
   profile_mgr_->ProfStart();
 }
 
 void RtKernelPy::MsprofStop() {
   EXCEPTION_IF(profile_mgr_ == nullptr, "msprof has not started");
+  runner_->Activate();
   profile_mgr_->ProfStop();
   delete profile_mgr_;
   profile_mgr_ = nullptr;
@@ -819,10 +858,11 @@ void RtKernelPy::MsprofStop() {
 
 void RtKernelPy::Input(py::object obj, py::object val, size_t offset) {
   if (py::isinstance<NDObjectPy>(obj)) {
-    auto op = static_cast<NDAccess *>(PyToObj(obj));
-    auto &info = FindVectorInfo(loads_, op);
+    auto &info = FindVectorInfo(loads_, obj, io_owner_id_);
+    auto op = static_cast<NDAccess *>(info.op);
     auto input = py::array(val);
     py::buffer_info buf = input.request();
+    runner_->Activate();
     runner_->AllocLoad(buf, info);
     info.offset = offset * ITEM_SIZE[op->type_id_];
     if (kernel_.GetImpl()->IsDynamic()) {
@@ -835,15 +875,17 @@ void RtKernelPy::Input(py::object obj, py::object val, size_t offset) {
   } else if (py::isinstance<IntArrayRefPy>(obj)) {
     auto shape = obj.cast<std::shared_ptr<IntArrayRefPy>>();
     shape->Update(val);
-  } else {
-    ASSERT(py::isinstance<ScalarRefPy>(obj));
+  } else if (py::isinstance<ScalarRefPy>(obj)) {
     auto scalar = obj.cast<std::shared_ptr<ScalarRefPy>>();
     scalar->Update(val);
+  } else {
+    throw py::value_error("invalid input handle");
   }
 }
 
 void RtKernelPy::ReleaseIO() {
   EXCEPTION_IF(kernel_.GetImpl()->IsSplit(), "release_io is not supported by split/eager kernels");
+  runner_->Activate();
   for (auto &info : loads_) {
     runner_->Release(info.dev);
     info.dev = nullptr;
@@ -855,25 +897,25 @@ void RtKernelPy::ReleaseIO() {
 }
 
 py::object RtKernelPy::Output(py::object store) {
-  auto op = PyToObj(store);
-  auto &info = FindVectorInfo(stores_, op);
+  auto &info = FindVectorInfo(stores_, store, io_owner_id_);
   if (info.size > 0) {
-    ASSERT(info.dev);
+    EXCEPTION_IF(info.dev == nullptr, "output device memory is not available");
     auto buf = info.host.request();
+    runner_->Activate();
     ERROR_CHECK(rt::MemFromDev(buf.ptr, info.dev, info.size));
   }
   return info.host;
 }
 
 void RtKernelPy::SetOutput(py::object store, py::object val) {
-  auto &info = FindVectorInfo(stores_, PyToObj(store));
+  auto &info = FindVectorInfo(stores_, store, io_owner_id_);
   info.host = py::array(val);
   info.size = info.host.nbytes();
   info.set_host = true;
 }
 
 void RtKernelPy::ClearStoreMemory(py::object store) {
-  auto &info = FindVectorInfo(stores_, PyToObj(store));
+  auto &info = FindVectorInfo(stores_, store, io_owner_id_);
   info.clear_mem = true;
 }
 
@@ -909,8 +951,18 @@ void RtKernelPy::PrepareIO() {
 
 void RtKernelPy::Reset() {
   runner_->Reset();
+  codegen_ready_ = false;
+  workspace_ = nullptr;
+  for (auto &info : loads_) {
+    info.dev = nullptr;
+    info.offset = 0;
+  }
+  for (auto &info : stores_) {
+    info.dev = nullptr;
+  }
   if (kernel_.GetImpl()->KType() == kEager) {
     kernel_.Clear();
+    io_owner_id_ = NextIOOwnerId();
     loads_.clear();
     stores_.clear();
     for (auto ref : shape_) {
@@ -991,7 +1043,15 @@ py::object RtKernelPy::Clone(py::object base, py::object remap) {
   }
   for (size_t i = 0; i < remap_size; ++i) {
     if (py::isinstance<NDObjectPy>(remap_list[i])) {
-      remap_out[i] = ObjToPy(helper.GetClone(PyToObj(remap_list[i])));
+      auto handle = remap_list[i].cast<NDOpPyPtr>();
+      if (!handle || handle->OwnerId() != other->io_owner_id_) {
+        throw py::value_error("remap handle does not belong to the source kernel");
+      }
+      auto op = helper.GetClone(handle->Get());
+      if (op == nullptr) {
+        throw py::value_error("remap handle does not belong to the source kernel");
+      }
+      remap_out[i] = ObjToPy(op);
     }
   }
   return remap_out;
@@ -1084,7 +1144,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("ext_out", &RtKernelPy::ExtOut, "get item from multi-output op")
     .def("convert_to_bf16", &RtKernelPy::ConvertToBF16, "convert f32 array to bf16 array")
     .def("convert_from_bf16", &RtKernelPy::ConvertFromBF16, "convert bf16 array to f32 array")
-    .def("reset", &RtKernelPy::Reset, "reset eager")
+    .def("reset", &RtKernelPy::Reset, "release kernel memory; also clear the graph for eager kernels")
     .def("clone", &RtKernelPy::Clone, "clone kernel")
     .def("input", &RtKernelPy::Input, "get ouput array", py::arg("op"), py::arg("val"), py::arg("offset") = 0)
     .def("release_io", &RtKernelPy::ReleaseIO, "release input and output device memory")

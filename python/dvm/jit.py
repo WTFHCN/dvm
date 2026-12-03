@@ -27,6 +27,9 @@ class JitKernel(Kernel):
         self.inputs = None
         self.outputs = None
         self.dynamic = dynamic
+        # A graph kernel can be compiled again after releasing its runtime
+        # resources. Resetting an eager kernel would also drop its graph.
+        self._reset_after_call = dynamic and ker_type.split(":", 1)[0] != "eager"
 
     def build(self, func):
         arg_cnt = func.__code__.co_argcount - 1
@@ -52,15 +55,20 @@ class JitKernel(Kernel):
         return ref
 
     def __call__(self, *args):
-        for inp, arg in zip(self.inputs, args):
-            Kernel.input(self, inp, arg)
-        if self.dynamic:
-            self.codegen(None)
-        self.run()
-        if isinstance(self.outputs, (list, tuple)):
-            return [self.output(x) for x in self.outputs]
-        else:
+        if len(args) != len(self.inputs):
+            raise TypeError(f"Expected {len(self.inputs)} arguments, got {len(args)}")
+        try:
+            for inp, arg in zip(self.inputs, args):
+                Kernel.input(self, inp, arg)
+            if self.dynamic:
+                self.codegen(None)
+            self.run()
+            if isinstance(self.outputs, (list, tuple)):
+                return [self.output(x) for x in self.outputs]
             return self.output(self.outputs)
+        finally:
+            if self._reset_after_call:
+                Kernel.reset(self)
 
 
 def kernel(ktype="split", dynamic=True):

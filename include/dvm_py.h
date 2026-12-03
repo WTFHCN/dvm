@@ -34,7 +34,7 @@ class DVM_API DataTypePy {
 
 class DVM_API NDObjectPy {
  public:
-  explicit NDObjectPy(NDObject *obj) : obj_(obj) {}
+  explicit NDObjectPy(NDObject *obj, uint64_t owner_id = 0) : obj_(obj), owner_id_(owner_id) {}
   py::object GetShape() const {
     auto *shape_ref = Kernel::GetShape(obj_);
     const size_t size = shape_ref->size;
@@ -46,9 +46,11 @@ class DVM_API NDObjectPy {
   }
   DataTypePy GetDType() const { return DataTypePy(Kernel::GetDType(obj_)); }
   NDObject *Get() const { return obj_; }
+  uint64_t OwnerId() const { return owner_id_; }
 
  private:
   NDObject *obj_;
+  uint64_t owner_id_;
 };
 
 class DVM_API IntArrayRefPy {
@@ -263,7 +265,7 @@ class DVM_API KernelPy {
  protected:
   virtual IntArrayRef *GetShapeRef(py::object shape) = 0;
   NDObject *PyToObj(py::object obj) { return obj.cast<NDOpPyPtr>()->Get(); }
-  py::object ObjToPy(NDObject *obj) { return py::cast(std::make_shared<NDObjectPy>(obj)); }
+  py::object ObjToPy(NDObject *obj) { return py::cast(std::make_shared<NDObjectPy>(obj, io_owner_id_)); }
   ScalarRef *PyToScalar(py::object scalar) { return &(scalar.cast<ScalarRefPyPtr>()->data_); }
   ScalarRef *GetScalarRef(py::object scalar) {
     if (py::isinstance<ScalarRefPy>(scalar)) {
@@ -279,6 +281,8 @@ class DVM_API KernelPy {
     return &(ref->data_);
   }
   Kernel kernel_;
+  // The standalone runtime assigns an identity to each graph generation.
+  uint64_t io_owner_id_{0};
   std::vector<ScalarRefPyPtr> owned_scalars_;
 };
 

@@ -16,6 +16,7 @@
 
 #ifndef _DVM_PYBIND_API_H_
 #define _DVM_PYBIND_API_H_
+#include <memory>
 #include <vector>
 #include "pybind11/numpy.h"
 #include "code.h"
@@ -91,14 +92,14 @@ class RtKernelPy : public KernelPy {
   static int RankSize();
 
   struct LoadInfo {
-    NDObject *op;
+    NDObject *op{nullptr};
     void *dev{nullptr};
     size_t offset{0};
     std::vector<int64_t> shape;
   };
 
   struct StoreInfo {
-    NDObject *op;
+    NDObject *op{nullptr};
     py::array host;
     void *dev{nullptr};
     size_t size{0};
@@ -107,6 +108,7 @@ class RtKernelPy : public KernelPy {
   };
 
  protected:
+  void CheckCodeReady() const;
   void PrepareIO();
   void PrepareStore(StoreInfo &info);
   std::vector<std::vector<int64_t>> shape_vec_;
@@ -118,7 +120,8 @@ class RtKernelPy : public KernelPy {
 
   void *workspace_{nullptr};
   ProfileMgr *profile_mgr_{nullptr};
-  KernelRunner *runner_;
+  std::unique_ptr<KernelRunner> runner_;
+  bool codegen_ready_{false};
 };
 using RtKernelPyPtr = std::shared_ptr<RtKernelPy>;
 }  // namespace dvm
