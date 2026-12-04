@@ -132,12 +132,37 @@ class DVM_API KernelPy {
     return ObjToPy(op);
   }
 
+  py::object Axpy(py::object self, py::object other, float alpha) {
+    auto obj = kernel_.Axpy(PyToObj(self), PyToObj(other), alpha);
+    if (obj == nullptr) {
+      return py::none();
+    }
+    return ObjToPy(obj);
+  }
+
   template <ReduceOpType op_type>
   py::object Reduce(py::object input, py::object dims, bool keepdims) {
     return ObjToPy(kernel_.Reduce<op_type>(PyToObj(input), GetShapeRef(dims), keepdims));
   }
 
   py::object Cast(py::object input, DataTypePy type) { return ObjToPy(kernel_.Cast(PyToObj(input), type)); }
+
+  template <bool negate_product>
+  py::object Fma(py::object a, py::object b, py::object c) {
+    auto emit = [&](auto rhs, auto addend) {
+      if constexpr (negate_product) {
+        return ObjToPy(kernel_.Fms(PyToObj(a), rhs, addend));
+      } else {
+        return ObjToPy(kernel_.Fma(PyToObj(a), rhs, addend));
+      }
+    };
+    if (py::isinstance<NDObjectPy>(b)) {
+      if (py::isinstance<NDObjectPy>(c)) return emit(PyToObj(b), PyToObj(c));
+      return emit(PyToObj(b), c.cast<float>());
+    }
+    return emit(b.cast<float>(), PyToObj(c));
+  }
+
   py::object Select(py::object cond, py::object lhs, py::object rhs) {
     return ObjToPy(kernel_.Select(PyToObj(cond), PyToObj(lhs), PyToObj(rhs)));
   }
@@ -340,6 +365,9 @@ static inline void RegDvmPy(const py::module &m) {
     .def("minimum", &KernelPy::Binary<BinaryOpType::kMinimum>, "emit minimum")
     .def("logical_and", &KernelPy::Binary<BinaryOpType::kLogicalAnd>, "emit logical_add")
     .def("logical_or", &KernelPy::Binary<BinaryOpType::kLogicalOr>, "emit logical_or")
+    .def("axpy", &KernelPy::Axpy, "emit FP32 self + alpha * other")
+    .def("fma", &KernelPy::Fma<false>, "emit fused a*b+c")
+    .def("fms", &KernelPy::Fma<true>, "emit fused c-a*b")
     .def("select", &KernelPy::Select, "emit select op")
     .def("broadcast", &KernelPy::Broadcast, "emit broadcast op")
     .def("full", &KernelPy::Full, "emit full op")

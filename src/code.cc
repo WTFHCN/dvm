@@ -599,6 +599,32 @@ void DumpBinary(const DumpInfo &dump_info, std::ostringstream &oss) {
   oss << ", " << reinterpret_cast<void *>(op.xm);
 }
 
+void DumpAxpy(const DumpInfo &dump_info, std::ostringstream &oss) {
+  vAxpy op;
+  vAxpy::Decode(dump_info.insn, *dump_info.insn, op);
+  oss << op.count << " " << reinterpret_cast<void *>(op.xd) << ", " << reinterpret_cast<void *>(op.xn)
+      << ", " << reinterpret_cast<void *>(op.xm) << ", " << vAxpy::GetScalar(dump_info.insn);
+}
+
+void DumpFma(const DumpInfo &info, std::ostringstream &oss) {
+  vFma op;
+  vFma::Decode(info.insn, *info.insn, op);
+  oss << op.count << " " << reinterpret_cast<void *>(op.xd) << ", ";
+  if (op.negate_product) oss << "-";
+  oss << reinterpret_cast<void *>(op.xn) << ", ";
+  if (op.mode == vFma::kScalarFactor) {
+    DumpScalarCode(oss, op.operand, kFloat32);
+    oss << ", " << reinterpret_cast<void *>(op.xm);
+  } else {
+    oss << reinterpret_cast<void *>(op.xm) << ", ";
+    if (op.mode == vFma::kScalarAddend) {
+      DumpScalarCode(oss, op.operand, kFloat32);
+    } else {
+      oss << reinterpret_cast<void *>(static_cast<uintptr_t>(op.operand));
+    }
+  }
+}
+
 void DumpBinaryWS(const DumpInfo &dump_info, std::ostringstream &oss) {
   vBinaryWS op;
   vBinaryWS::Decode(dump_info.insn, *dump_info.insn, op);
@@ -1031,6 +1057,8 @@ std::unordered_map<uint64_t, std::tuple<DumpFunc *, std::string, std::string>> o
   {V_ONE_HOT, {&DumpOneHot, "OneHot", "b32"}},
   {V_ONE_HOT_B16, {&DumpOneHot, "OneHot", "b16"}},
   {V_CUSTOM, {&DumpCustom, "Custom", "x"}},
+  {V_AXPY, {&DumpAxpy, "Axpy", "fp32"}},
+  {V_FMA, {&DumpFma, "Fma", "fp32"}},
 };
 
 enum vPipe {

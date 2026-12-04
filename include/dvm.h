@@ -392,6 +392,34 @@ class DVM_API Kernel {
   NDObject *Select(NDObject *cond, NDObject *lhs, NDObject *rhs);
 
   /**
+   * @brief Compute self + alpha * other with broadcasting.
+   * Both inputs must be float32. Broadcasting follows the binary operations.
+   * Returns nullptr for unsupported input dtypes.
+   * @param alpha float32 scalar coefficient.
+   */
+  template <typename T>
+  NDObject *Axpy(NDObject *self, NDObject *other, T alpha);
+
+  /**
+   * @brief Compute c + a*b with a single round to nearest, ties to even.
+   * Three tensor operands must have the same shape. If b or c is a scalar,
+   * the two FP32 tensor operands broadcast as in Binary. Scalars are FP32 immediates.
+   * @param a first FP32 tensor factor.
+   * @param b second factor.
+   * @param c addend.
+   * @return the result operation.
+   */
+  template <typename B, typename C>
+  NDObject *Fma(NDObject *a, B b, C c);
+
+  /**
+   * @brief Compute c - a*b with a single round to nearest, ties to even.
+   * The factors and accumulator use the same argument order and types as Fma.
+   */
+  template <typename B, typename C>
+  NDObject *Fms(NDObject *a, B b, C c);
+
+  /**
    * @brief Emit a cast operation.
    * @param input input operation to cast.
    * @param dtype target data type.

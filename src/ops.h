@@ -73,6 +73,7 @@ enum ObjectType {
   kExtOut,
   kCubeOp,
   kGmmOp,
+  kFma,
   kObjectBulk
 };
 
@@ -999,6 +1000,7 @@ class _BinaryNormalizer {
 
 class BinaryOp : public NDObject {
  public:
+  enum { kAxpy = kBinaryTypeEnd };
   BinaryOp(int op_type, NDObject *lhs, NDObject *rhs)
       : NDObject(lhs, rhs, lhs->type_id_, ObjectType::kBinary), op_type_(op_type) {
     shape_ref_ = &norm_.shape_;
@@ -1015,6 +1017,43 @@ class BinaryOp : public NDObject {
  protected:
   int op_type_;
   _BinaryNormalizer norm_;
+};
+
+class FmaOp : public FlexOp {
+ public:
+  FmaOp(NDObject *lhs, NDObject *rhs, NDObject *addend, bool negate_product)
+      : FlexOp(lhs, rhs, kFloat32, kFma), negate_product_(negate_product) {
+    shape_ref_ = lhs->shape_ref_;
+    addend_.data_ext[0] = addend;
+    SetXhs(&addend_);
+  }
+  NDObject *Addend() const { return addend_.data_ext[0]; }
+  bool NegateProduct() const { return negate_product_; }
+  void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
+  uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone(CloneHelper &h) override;
+  void Dump(bool verbose, std::ostringstream &oss) override;
+
+ private:
+  XhsN<1> addend_;
+  bool negate_product_;
+};
+
+class AxpyOp : public BinaryOp {
+ public:
+  AxpyOp(NDObject *lhs, NDObject *rhs, scode_t scalar, vFma::Mode mode, bool negate_product)
+      : BinaryOp(kAxpy, lhs, rhs), scalar_(scalar), mode_(mode), negate_product_(negate_product) {}
+  scode_t GetScalar() const { return scalar_; }
+  bool IsScalarFactor() const { return mode_ == vFma::kScalarFactor; }
+  bool NegateProduct() const { return negate_product_; }
+  uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone(CloneHelper &h) override;
+  void Dump(bool verbose, std::ostringstream &oss) override;
+
+ private:
+  scode_t scalar_;
+  vFma::Mode mode_;
+  bool negate_product_;
 };
 
 class PowerOp : public FlexOp {

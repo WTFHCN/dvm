@@ -45,7 +45,7 @@ namespace dvm::pass {
 
 constexpr int kSameShapeMode = 2;
 
-constexpr char kVfCodegenVersion[] = "c310-vf-v16";
+constexpr char kVfCodegenVersion[] = "c310-vf-v19";
 
 using NodeSet = std::unordered_set<NDObject *>;
 
@@ -93,7 +93,9 @@ const char *CompareScalarIntrinsic(int op);
 
 bool IsSupportedUnary(const UnaryOp *op) { return *UnaryIntrinsic(op->GetOpType()) != '\0'; }
 
-bool IsSupportedBinary(const BinaryOp *op) { return *BinaryIntrinsic(op->GetOpType()) != '\0'; }
+bool IsSupportedBinary(const BinaryOp *op) {
+  return op->GetOpType() == BinaryOp::kAxpy || *BinaryIntrinsic(op->GetOpType()) != '\0';
+}
 
 bool IsSupportedBinaryScalar(const BinaryScalarOp *op) {
   return !op->IsScalarRef() && *BinaryScalarIntrinsic(op->GetOpType()) != '\0';
@@ -127,6 +129,8 @@ bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
         return true;
       case kCompareS:
         return IsSupportedCompareScalar(static_cast<CompareScalarOp *>(op));
+      case kFma:
+        return op->type_id_ == kFloat32;
       case kSelect:
         return GetInputs(op).size() == 3;
       default:
@@ -683,7 +687,14 @@ void AppendNodeAttributes(std::ostringstream &stream, NDObject *node) {
   if (node->GetObjectType() == kUnary) {
     stream << static_cast<UnaryOp *>(node)->GetOpType();
   } else if (node->GetObjectType() == kBinary) {
-    stream << static_cast<BinaryOp *>(node)->GetOpType();
+    const auto *binary = static_cast<BinaryOp *>(node);
+    stream << binary->GetOpType();
+    if (binary->GetOpType() == BinaryOp::kAxpy) {
+      const auto *fma = static_cast<const AxpyOp *>(binary);
+      stream << ':' << fma->GetScalar() << ':' << fma->IsScalarFactor() << ':' << fma->NegateProduct();
+    }
+  } else if (node->GetObjectType() == kFma) {
+    stream << static_cast<FmaOp *>(node)->NegateProduct();
   } else if (node->GetObjectType() == kCompare) {
     stream << static_cast<CompareOp *>(node)->GetCmpType();
   } else if (node->GetObjectType() == kBinaryS) {
@@ -989,6 +1000,9 @@ void VfCceInstructionEmitter::Emit(size_t index, const VfInstruction &instructio
     case kCompareS:
       EmitCompareScalar(index, instruction);
       break;
+    case kFma:
+      EmitFma(instruction);
+      break;
     case kSelect:
       EmitSelect(index, instruction);
       break;
@@ -1006,6 +1020,11 @@ void VfCceInstructionEmitter::EmitUnary(const VfInstruction &instruction) const 
 }
 
 void VfCceInstructionEmitter::EmitBinary(const VfInstruction &instruction) const {
+  const auto *binary = static_cast<BinaryOp *>(instruction.node);
+  if (binary->GetOpType() == BinaryOp::kAxpy) {
+    EmitFma(instruction);
+    return;
+  }
   source_ << "      " << BinaryIntrinsic(static_cast<BinaryOp *>(instruction.node)->GetOpType()) << '('
           << Value(instruction.node) << ", " << Value(instruction.inputs[0]) << ", " << Value(instruction.inputs[1])
           << ", " << program_.mask_name << ", MODE_ZEROING);\n";
@@ -1079,6 +1098,41 @@ void VfCceInstructionEmitter::EmitCompareScalar(size_t index, const VfInstructio
   const auto *compare = static_cast<CompareScalarOp *>(instruction.node);
   EmitCompareResult(index, instruction, CompareScalarIntrinsic(compare->GetCmpType()),
                     ScalarLiteral(compare->GetScalar(), instruction.node->type_id_));
+}
+
+void VfCceInstructionEmitter::EmitFma(const VfInstruction &instruction) const {
+  if (instruction.node->GetObjectType() == kBinary) {
+    const auto *fma = static_cast<AxpyOp *>(instruction.node);
+    if (fma->IsScalarFactor()) {
+      const auto scalar = fma->GetScalar() ^ (fma->NegateProduct() ? 0x80000000u : 0u);
+      source_ << "      " << Value(instruction.node) << " = " << Value(instruction.inputs[1]) << ";\n";
+      source_ << "      vaxpy(" << Value(instruction.node) << ", " << Value(instruction.inputs[0]) << ", "
+              << ScalarLiteral(scalar, kFloat32) << ", " << program_.mask_name << ", MODE_ZEROING);\n";
+      return;
+    }
+  }
+  auto rhs = Value(instruction.inputs[1]);
+  std::string addend;
+  bool negate_product;
+  if (instruction.node->GetObjectType() == kFma) {
+    addend = Value(instruction.inputs[2]);
+    negate_product = static_cast<FmaOp *>(instruction.node)->NegateProduct();
+  } else {
+    const auto *fma = static_cast<AxpyOp *>(instruction.node);
+    // Keep the scalar in its own register; vmadd takes three vector operands.
+    source_ << "      { vector_f32 fma_scalar; vbr(fma_scalar, "
+            << ScalarLiteral(fma->GetScalar(), kFloat32) << ");\n";
+    addend = "fma_scalar";
+    negate_product = fma->NegateProduct();
+  }
+  const auto &result = Value(instruction.node);
+  source_ << "      " << result << " = " << Value(instruction.inputs[0]) << ";\n";
+  if (negate_product) {
+    source_ << "      vneg(" << result << ", " << result << ", " << program_.mask_name << ", MODE_ZEROING);\n";
+  }
+  source_ << "      vmadd(" << result << ", " << rhs << ", " << addend << ", "
+          << program_.mask_name << ", MODE_ZEROING);\n";
+  if (instruction.node->GetObjectType() != kFma) source_ << "      }\n";
 }
 
 void VfCceInstructionEmitter::EmitSelect(size_t index, const VfInstruction &instruction) const {

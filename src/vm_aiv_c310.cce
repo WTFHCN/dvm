@@ -354,6 +354,45 @@ __simt_vf__ inline void GatherLoadSimtPad(__ubuf__ T *dst, __gm__ T *src, __gm__
     }                                                                                                   \
   }
 
+__aicore_inline__ void Fma(bcodeptr_t pc, uint64_t head) {
+  vFma op;
+  vFma::Decode(pc, head, op);
+  auto *lhs = reinterpret_cast<__ubuf__ float *>(op.xn);
+  auto *rhs = reinterpret_cast<__ubuf__ float *>(op.xm);
+  auto *addend = reinterpret_cast<__ubuf__ float *>(static_cast<uintptr_t>(op.operand));
+  auto *dst = reinterpret_cast<__ubuf__ float *>(op.xd);
+  union {
+    uint32_t bits;
+    float value;
+  } scalar;
+  scalar.bits = op.operand;
+  uint32_t count = static_cast<uint32_t>(op.count);
+  const uint32_t width = BlockNum(float);
+  const uint16_t repeat = CeilDiv(count, width);
+  constexpr auto distribution = std::integral_constant<DistVST, DistSTValue<float>()>();
+  __VEC_SCOPE__ {
+    vector_f32 a, b, c;
+    for (uint16_t i = 0; i < repeat; ++i) {
+      vector_bool mask = UpdateMask<float>(count);
+      vlds(a, lhs, i * width, NORM);
+      if (op.mode == vFma::kScalarFactor) {
+        vbr(b, scalar.value);
+        vlds(c, rhs, i * width, NORM);
+      } else {
+        vlds(b, rhs, i * width, NORM);
+        if (op.mode == vFma::kScalarAddend) {
+          vbr(c, scalar.value);
+        } else {
+          vlds(c, addend, i * width, NORM);
+        }
+      }
+      if (op.negate_product) vneg(a, a, mask, MODE_ZEROING);
+      vmadd(a, b, c, mask, MODE_ZEROING);
+      vsts(a, dst, i * width, distribution, mask);
+    }
+  }
+}
+
 DECLARE_BINARY(vadd)
 DECLARE_BINARY(vsub)
 DECLARE_BINARY(vmul)
@@ -593,6 +632,30 @@ __aicore_inline__ void LogicalNotBool(bcodeptr_t pc, uint64_t head, uint64_t til
   __ubuf__ int8_t *xd = (__ubuf__ int8_t *)(op.xd);
   __ubuf__ int8_t *xn = (__ubuf__ int8_t *)(op.xn);
   vsub_count<int8_t, false>(xd, xn, static_cast<int8_t>(1), op.count);
+}
+
+__aicore_inline__ void Axpy(bcodeptr_t pc, uint64_t head) {
+  vAxpy op;
+  vAxpy::Decode(pc, head, op);
+  auto xd = (__ubuf__ float *)op.xd;
+  auto xn = (__ubuf__ float *)op.xn;
+  auto xm = (__ubuf__ float *)op.xm;
+  float alpha = vAxpy::GetScalar(pc);
+  __VEC_SCOPE__ {
+    vector_f32 accumulator;
+    vector_f32 other;
+    uint32_t count = op.count;
+    uint32_t width = BlockNum(float);
+    uint16_t repeat = CeilDiv(count, width);
+    constexpr auto dist = std::integral_constant<DistVST, DistSTValue<float>()>();
+    for (uint16_t i = 0; i < repeat; ++i) {
+      auto mask = UpdateMask<float>(count);
+      vlds(accumulator, xn, i * width, NORM);
+      vlds(other, xm, i * width, NORM);
+      vaxpy(accumulator, other, alpha, mask, MODE_ZEROING);
+      vsts(accumulator, xd, i * width, dist, mask);
+    }
+  }
 }
 
 #define BINARYS(pc, builtin, head, VTYPE)           \
@@ -2721,6 +2784,8 @@ DEF_DISP_SIMD(V_LOGICAL_AND_BOOL, BINARY(pc, vand, head, tile, int8_t))
 DEF_DISP_SIMD(V_LOGICAL_OR_BOOL, BINARY(pc, vor, head, tile, int8_t))
 DEF_DISP_SIMD(V_CMP_BOOL, BinCompare<int8_t>(pc, head, tile))
 DEF_DISP_SIMD(V_CMPS_BOOL, BinCompareS<int8_t>(pc, head, tile))
+DEF_DISP_SIMD(V_AXPY, Axpy(pc, head))
+DEF_DISP_SIMD(V_FMA, Fma(pc, head))
 DEF_DISP_SIMD(V_CUSTOM, Custom(pc, head, tile))
 
 DEF_DISP_VISIT(V_VISIT_MIX, VisitMix)

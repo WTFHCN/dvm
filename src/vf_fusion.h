@@ -186,6 +186,7 @@ class VfCceInstructionEmitter {
                          const std::string &rhs) const;
   void EmitCompare(size_t index, const VfInstruction &instruction) const;
   void EmitCompareScalar(size_t index, const VfInstruction &instruction) const;
+  void EmitFma(const VfInstruction &instruction) const;
   void EmitSelect(size_t index, const VfInstruction &instruction) const;
 
   std::ostringstream &source_;
