@@ -293,12 +293,12 @@ class VectorKernel : public VKernel {
     return TryDupTilingImpl(update, tile_size_limit);
   }
   template <bool dyn_shape>
-  void Optimize(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng) {
+  void Optimize(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng, pass::CloneAliases *aliases = nullptr) {
     if (auto opt = g_system.pass_opt_) {
       if (dyn_shape) {
         opt->RunD(objects, mng, nullptr);
       } else {
-        opt->Run(objects, mng, nullptr);
+        opt->Run(objects, mng, nullptr, aliases);
       }
     }
   }
@@ -353,6 +353,7 @@ class VKernelS : public VectorKernel {
   void Inspect(Inspector &sp) override;
 
   bool NormBuild();
+  NDObject *CloneBuildOp(NDObject *op, CloneHelper &helper) const;
 
   bool Normalize(bool broker_norm) {
     if (broker_norm && broker_num_ == -1) {
@@ -400,6 +401,7 @@ class VKernelS : public VectorKernel {
   };
   std::vector<DimTile> tiles_;
   std::vector<NDObject *> adopt_ops_;
+  pass::CloneAliases clone_aliases_;
 };
 
 class VKernelD : public VKernelS {  // TODO: remove VKernelD

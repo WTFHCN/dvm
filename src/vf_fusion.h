@@ -46,6 +46,7 @@ struct VfPartition {
   std::vector<NDObject *> nodes;
   std::vector<NDObject *> inputs;
   std::vector<NDObject *> outputs;
+  uint32_t broadcast_inputs{0};
   size_t first_index{0};
   size_t last_index{0};
 };
@@ -53,7 +54,8 @@ struct VfPartition {
 // Shared host/device V_CUSTOM payload ABI.  Keep the layout inspectable
 // without exposing the source-emitter implementation.
 struct VfPayloadLayout {
-  VfPayloadLayout(size_t input_count, size_t output_count);
+  // Row layout follows the ordinary input/output addresses and element count.
+  enum RowField : size_t { kWidth, kScalarInputs, kRowsPerGroup, kGroupStride, kInputStrides };
   explicit VfPayloadLayout(const VfPartition &partition);
 
   std::string DecodeField(size_t field) const;
@@ -109,7 +111,6 @@ class VfSplitPolicy {
 
  private:
   bool FitsResourceLimits(const VfPartitionMetrics &metrics) const;
-  bool FitsSegmentLimits(const VfPartitionMetrics &metrics) const;
   bool CanAttemptSplit(const VfPartitionMetrics &metrics) const;
   bool HasValidInterface(const VfPartition &partition) const;
   bool HasSafePlacement(const VfPartition &partition) const;
@@ -155,13 +156,29 @@ class VfFusionOp final : public CustomOp {
   VfFusionOp(const VfPartition &partition, uint64_t func_id);
 
   void Normalize(std::vector<NDObject *> &) override;
+  void FoldProp(PropRange &range) override;
   void TileCollect(TileInfo &info) override;
   uint64_t EmitEx(uint64_t *payload) override;
   NDObject *Clone(CloneHelper &h) override;
+  bool FoldBroadcastInputs();
 
  private:
+  NDObject *&Input(size_t i);
   const size_t input_count_;
   const size_t output_count_;
+  const uint32_t broadcast_inputs_;
+  // Each broadcast needs an address and a stride, in addition to the row
+  // layout, output address and element count. Save its edge for Normalize/Clone.
+  static constexpr size_t kMaxBroadcasts =
+      (kMaxPayloadWords * kPayloadSlotsPerWord - VfPayloadLayout::kInputStrides - 2) / 2;
+  std::array<NDObject *, kMaxBroadcasts> folded_inputs_{};
+  template <typename Visitor>
+  void ForEachBroadcastInput(Visitor visit) {
+    size_t slot = 0;
+    for (auto mask = broadcast_inputs_; mask; mask &= mask - 1) {
+      visit(static_cast<size_t>(__builtin_ctz(mask)), folded_inputs_[slot++]);
+    }
+  }
   const VfPayloadLayout payload_;
   XhsN<kMaxVfExtraInputs> xhs_data_;
   VfXOutN<kMaxVfExtraOutputs> xout_data_;
@@ -229,7 +246,7 @@ class VfFusionCompiler {
   static bool WriteFile(const std::string &path, const std::string &contents);
 };
 
-// C310 pointwise graph pass.  It is a no-op unless Config::SetVfFusion() was
+// C310 pointwise and input broadcast fusion. It is a no-op unless Config::SetVfFusion() was
 // called before codegen.
 void VfFusion(BasicBlock &bb);
 

@@ -689,8 +689,6 @@ def test_broadcast_chain(shape):
     t.codegen()
     dump = t.dump()
 
-    # One Broadcast plus twelve elementwise nodes.
-    assert dump.count("Broadcast") == 1
     assert dump.count("Custom") == 1
     assert all(op not in dump for op in ("Abs", "Add", "Sub", "Mul", "Maximum", "Minimum"))
     assert t.run_check()
@@ -741,7 +739,6 @@ def test_broadcast_regions(shape):
     t.codegen()
     dump = t.dump()
 
-    # Fourteen elementwise nodes form three VF regions around two Broadcasts.
     assert dump.count("Custom") == 3
     assert all(op not in dump for op in ("Abs", "Add", "Sub", "Mul", "Maximum", "Minimum"))
     assert t.run_check()
@@ -788,10 +785,143 @@ def test_broadcast_select():
     t.codegen()
     dump = t.dump()
 
-    assert dump.count("Broadcast") == 1
     assert dump.count("Custom") == 2
     assert dump.count("ExtOut") == 2
     assert t.run_check()
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+def test_dynamic_broadcast_operand():
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester("vector:dyn", use_pass_opt=True)
+    x = t.load([-1], "float32")
+    scale = t.load([-1], "float32")
+    shape = dvm.IntArrayRef()
+    out = t.store(t.mul(t.broadcast(scale, shape), x))
+    rng = np.random.default_rng(9)
+
+    def run(kernel, handles, dims, scale_dims):
+        x, scale, shape, out = handles
+        x_np = rng.normal(size=dims).astype(np.float32)
+        scale_np = rng.normal(size=scale_dims).astype(np.float32)
+        shape.update(dims)
+        kernel.input(x, x_np)
+        kernel.input(scale, scale_np)
+        kernel.run()
+        assert kernel.check(out, x_np * scale_np)
+        assert "Custom." in kernel.das()
+
+    dims = (3, 5, 73)
+    handles = [x, scale, shape, out]
+    for scale_dims in [(3, 5, 1), (1, 5, 1), (73,), (1,), (3, 5, 1)]:
+        run(t, handles, dims, scale_dims)
+
+    clone = Tester("vector:dyn", use_pass_opt=True)
+    run(clone, clone.clone(t, handles), (7, 129), (129,))
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+def test_shared_broadcast_output():
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester(use_pass_opt=True)
+    rng = np.random.default_rng(21)
+    x = rng.normal(size=(5, 129)).astype(np.float32)
+    scale = rng.normal(size=(5, 1)).astype(np.float32)
+    expanded = t.broadcast(t.load(scale), x.shape)
+    t.store_expect(expanded, np.broadcast_to(scale, x.shape))
+    t.store_expect(t.abs(t.mul(t.load(x), expanded)), np.abs(x * scale))
+    assert t.run_check()
+    assert "Custom" in t.dump()
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+@pytest.mark.parametrize("mode,explicit", [("vector", False), ("vector:spec", True)])
+def test_static_broadcast_clone(mode, explicit):
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester(mode, use_pass_opt=True)
+    rng = np.random.default_rng(33)
+    x = rng.normal(size=(7, 65)).astype(np.float32)
+    s = rng.normal(size=(7, 1)).astype(np.float32)
+    data, scale = t.load(x), t.load(s)
+    factor = t.broadcast(scale, x.shape) if explicit else scale
+    out = t.store_expect(t.mul(data, factor), x * s)
+    assert t.run_check()
+    assert "Custom" in t.dump()
+
+    clone = Tester(mode, use_pass_opt=True)
+    data2, scale2, out2 = clone.clone(t, [data, scale, out])
+    clone.input(data2, x + 1)
+    clone.input(scale2, s + 1)
+    clone.run()
+    assert clone.check(out2, (x + 1) * (s + 1))
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+def test_broadcast_payload_limit():
+    dvm.Kernel.set_vf_fusion(1)
+    t = Tester(use_pass_opt=True)
+    rng = np.random.default_rng(5)
+    shape = (3, 5, 73)
+    expected = rng.normal(size=shape).astype(np.float32)
+    value = t.load(expected)
+    for _ in range(5):
+        row = rng.normal(size=(*shape[:-1], 1)).astype(np.float32)
+        value = t.add(value, t.load(row))
+        expected = expected + row
+    t.store_expect(value, expected)
+    # Keep three groups of five row scalars in one tile to exercise UB padding.
+    t.tile(2, 2, 1)
+    assert t.run_check()
+    assert t.dump().count("Custom") == 1
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+@pytest.mark.parametrize("variant,shape", [
+    ("rmsnorm", (3, 17, 129)),
+    ("layernorm", (3, 17, 129)),
+    ("stats_only", (2, 2048, 8, 128)),  # 171 rows/tile reaches the last dynamic UB block.
+])
+def test_norm_broadcast_epilogue(variant, shape):
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester("vector:spec,dyn", use_pass_opt=True)
+    rng = np.random.default_rng(14)
+    if variant == "stats_only":
+        x_np = rng.integers(-8, 9, size=shape, dtype=np.int8).astype(np.float32)
+        x = t.load(x_np, "bfloat16")
+    else:
+        x_np = rng.normal(size=shape).astype(np.float16)
+        x = t.load(x_np)
+        x_np = x_np.astype(np.float32)
+    x = t.cast(x, "float32")
+    if variant != "rmsnorm":
+        mean = t.mul(t.sum(x, [-1], True), 1.0 / shape[-1])
+        t.spec_next()
+        x = t.sub(x, t.broadcast(mean, shape))
+        mean_np = x_np.mean(-1, keepdims=True)
+        x_np = x_np - mean_np
+    square_sum = t.sum(t.mul(x, x), [-1], True)
+    t.spec_next()
+    rstd = t.div(1.0, t.sqrt(t.add(t.mul(square_sum, 1.0 / shape[-1]), 1e-5)))
+    rstd_np = 1 / np.sqrt((x_np * x_np).mean(-1, keepdims=True) + 1e-5)
+    if variant != "stats_only":
+        gamma = rng.uniform(0.8, 1.2, shape[-1]).astype(np.float32)
+        y = t.mul(t.mul(x, t.broadcast(rstd, shape)), t.broadcast(t.load(gamma), shape))
+        y_np = x_np * rstd_np * gamma
+        if variant == "layernorm":
+            beta = rng.normal(size=shape[-1]).astype(np.float32)
+            y = t.add(y, t.broadcast(t.load(beta), shape))
+            y_np += beta
+        t.store_expect(t.cast(y, "float16"), y_np.astype(np.float16), 1e-3)
+    if variant != "rmsnorm":
+        t.store_expect(mean, mean_np, 2e-5)
+    t.store_expect(rstd, rstd_np, 2e-5)
+    assert t.run_check()
+    assert "Custom." in t.das()
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')

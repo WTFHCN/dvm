@@ -47,7 +47,7 @@ namespace dvm::pass {
 
 constexpr int kSameShapeMode = 2;
 
-constexpr char kVfCodegenVersion[] = "c310-vf-v26";
+constexpr char kVfCodegenVersion[] = "c310-vf-v27";
 
 using NodeSet = std::unordered_set<NDObject *>;
 
@@ -347,6 +347,28 @@ void SortByIndex(std::vector<NDObject *> &objects, const NodeIndex &indices) {
             [&](NDObject *lhs, NDObject *rhs) { return indices.at(lhs) < indices.at(rhs); });
 }
 
+// A vector iteration reads either a full row, a row reused by every outer
+// index (gamma/beta), or a single value per row (mean/rstd).
+static bool IsVfRowBroadcast(const DimArray &src, const DimArray &dst) {
+  if (dst.empty() || src.size() > dst.size()) {
+    return false;
+  }
+  const size_t inner = dst.lead_dim();
+  bool same_outer = true;
+  bool scalar_outer = true;
+  for (size_t d = 0; d < dst.size(); ++d) {
+    const auto dim = d < src.size() ? src[d] : 1;
+    if (dim != 1 && dim != dst[d]) {
+      return false;
+    }
+    if (d > inner) {
+      same_outer &= dim == dst[d];
+      scalar_outer &= dim == 1;
+    }
+  }
+  return same_outer || scalar_outer;
+}
+
 VfPartition BuildPartition(const VfGraphContext &graph, std::vector<NDObject *> nodes) {
   // Proposals and split slices are already unique and in topological order.
   VfPartition partition;
@@ -358,6 +380,7 @@ VfPartition BuildPartition(const VfGraphContext &graph, std::vector<NDObject *> 
   partition.last_index = graph.topological_indices.at(partition.nodes.back());
 
   NodeSet members(partition.nodes.begin(), partition.nodes.end());
+  auto is_member = [&](NDObject *user) { return members.count(user) != 0; };
   NodeSet seen_inputs;
   for (auto *node : partition.nodes) {
     node->ForInput([&](NDObject *input) {
@@ -365,18 +388,25 @@ VfPartition BuildPartition(const VfGraphContext &graph, std::vector<NDObject *> 
         partition.inputs.push_back(input);
       }
     });
-    bool has_external_user = false;
-    for (auto *user : graph.bb.GetUsers(node)) {
-      if (members.count(user) == 0) {
-        has_external_user = true;
-        break;
-      }
-    }
-    if (has_external_user) {
+    if (!graph.bb.AllUsers(node, is_member)) {
       partition.outputs.push_back(node);
     }
   }
   SortByIndex(partition.inputs, graph.topological_indices);
+  // Fold at the consumer boundary so computations on compact rows keep their
+  // own domain. Dynamic graphs can resolve the layout only after Normalize.
+  size_t fields = partition.inputs.size() + partition.outputs.size() + 1 + VfPayloadLayout::kInputStrides;
+  for (size_t i = 0; i < partition.inputs.size() && fields < kMaxPayloadWords * kPayloadSlotsPerWord; ++i) {
+    auto *input = partition.inputs[i];
+    if (input->GetObjectType() != kBroadcastTo ||
+        (!graph.bb.is_dynamic_ && !IsVfRowBroadcast(input->lhs_->nd_.dims(), input->nd_.dims()))) {
+      continue;
+    }
+    if (graph.bb.AllUsers(input, is_member)) {
+      partition.broadcast_inputs |= 1u << i;
+      ++fields;
+    }
+  }
   return partition;
 }
 
@@ -406,10 +436,6 @@ VfPartitionMetrics VfSplitPolicy::Measure(const VfPartition &partition) const {
 bool VfSplitPolicy::FitsResourceLimits(const VfPartitionMetrics &metrics) const {
   return metrics.node_count <= MaxSegmentNodes() && metrics.instruction_cost <= VfFusionLimits::kMaxInstructionCost &&
          metrics.io_count <= VfFusionLimits::kMaxIO;
-}
-
-bool VfSplitPolicy::FitsSegmentLimits(const VfPartitionMetrics &metrics) const {
-  return metrics.node_count >= MinSegmentNodes() && FitsResourceLimits(metrics);
 }
 
 bool VfSplitPolicy::CanAttemptSplit(const VfPartitionMetrics &metrics) const {
@@ -443,7 +469,8 @@ VfPartitionDisposition VfSplitPolicy::Classify(const VfPartition &partition) con
 }
 
 bool VfSplitPolicy::CanFuse(const VfPartition &partition, const VfPartitionMetrics &metrics) const {
-  return FitsSegmentLimits(metrics) && HasValidInterface(partition) && HasSafePlacement(partition);
+  return (metrics.node_count >= MinSegmentNodes() || partition.broadcast_inputs) && FitsResourceLimits(metrics) &&
+         HasValidInterface(partition) && HasSafePlacement(partition);
 }
 
 std::string DataTypeCpp(DataType type) {
@@ -657,7 +684,10 @@ std::string DescriptorKey(const VfPartition &partition) {
   std::ostringstream oss;
   // Bump this whenever emitted host/device source or its ABI changes so a
   // persistent DVM_VF_JIT_CACHE_DIR never reuses an incompatible artifact.
-  oss << kVfCodegenVersion << '|';
+  oss << kVfCodegenVersion << '|' << partition.broadcast_inputs << '|';
+  for (auto *input : partition.inputs) {
+    oss << input->type_id_ << ',';
+  }
   for (auto *node : partition.nodes) {
     AppendNodeDescriptor(oss, node, input_ids, node_ids);
   }
@@ -803,7 +833,8 @@ VfFusionOp::VfFusionOp(const VfPartition &partition, uint64_t func_id)
                partition.outputs.front()->type_id_),
       input_count_(partition.inputs.size()),
       output_count_(partition.outputs.size()),
-      payload_(input_count_, output_count_),
+      broadcast_inputs_(partition.broadcast_inputs),
+      payload_(partition),
       xout_data_(this, output_count_ - 1) {
   ASSERT(input_count_ > 0 && output_count_ > 0);
   ASSERT(input_count_ + output_count_ <= VfFusionLimits::kMaxIO);
@@ -830,15 +861,16 @@ VfFusionOp::VfFusionOp(const VfPartition &partition, uint64_t func_id)
   }
 }
 
+NDObject *&VfFusionOp::Input(size_t i) { return i == 0 ? lhs_ : i == 1 ? rhs_ : xhs_data_.data[i - 2]; }
+
 NDObject *VfFusionOp::Clone(CloneHelper &h) {
   VfPartition partition;
+  partition.broadcast_inputs = broadcast_inputs_;
   partition.inputs.reserve(input_count_);
-  partition.inputs.push_back(h.GetClone(lhs_));
-  if (input_count_ > 1) {
-    partition.inputs.push_back(h.GetClone(rhs_));
-  }
-  for (size_t i = 2; i < input_count_; ++i) {
-    partition.inputs.push_back(h.GetClone(xhs_data_.data[i - 2]));
+  size_t slot = 0;
+  for (size_t i = 0; i < input_count_; ++i) {
+    auto *original = (broadcast_inputs_ & (1u << i)) ? folded_inputs_[slot++] : nullptr;
+    partition.inputs.push_back(h.GetClone(original ? original : Input(i)));
   }
 
   partition.outputs.reserve(output_count_);
@@ -855,6 +887,12 @@ NDObject *VfFusionOp::Clone(CloneHelper &h) {
 }
 
 void VfFusionOp::Normalize(std::vector<NDObject *> &) {
+  ForEachBroadcastInput([&](size_t i, NDObject *&broadcast) {
+    if (broadcast) {
+      Input(i) = broadcast;
+      broadcast = nullptr;
+    }
+  });
   ndd_.Reset(lhs_->nd_.dims());
   shape_.Resize(ndd_.size());
   for (size_t i = 0; i < ndd_.size(); ++i) {
@@ -868,19 +906,103 @@ void VfFusionOp::Normalize(std::vector<NDObject *> &) {
   }
 }
 
-void VfFusionOp::TileCollect(TileInfo &info) { info.code_reserve += payload_.extra_code_bytes; }
+bool VfFusionOp::FoldBroadcastInputs() {
+  bool changed = false;
+  ForEachBroadcastInput([&](size_t i, NDObject *&original) {
+    auto *&input = Input(i);
+    if (!original && input->GetObjectType() == kBroadcastTo &&
+        input->nd_.dims() == nd_.dims() && IsVfRowBroadcast(input->lhs_->nd_.dims(), nd_.dims())) {
+      original = input;
+      original->SetFlag(OBJ_FLAG_VF_FOLDED_BROADCAST);
+      input = original->lhs_;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+void FoldVfBroadcastInputs(std::vector<NDObject *> &objects) {
+  bool changed = false;
+  for (auto *op : objects) {
+    if (op->GetObjectType() == kCustom) {
+      if (auto *vf = dynamic_cast<VfFusionOp *>(op)) {
+        changed |= vf->FoldBroadcastInputs();
+      }
+    }
+  }
+  if (!changed) return;
+  // Later graph rewrites can leave another consumer of a candidate broadcast.
+  for (auto *op : objects) {
+    op->ForInput([](NDObject *input) { input->flags_ &= ~OBJ_FLAG_VF_FOLDED_BROADCAST; });
+  }
+  objects.erase(std::remove_if(objects.begin(), objects.end(), [](NDObject *op) {
+    if (!op->CheckFlag(OBJ_FLAG_VF_FOLDED_BROADCAST)) return false;
+    op->flags_ &= ~OBJ_FLAG_VF_FOLDED_BROADCAST;
+    return true;
+  }), objects.end());
+}
+
+void VfFusionOp::FoldProp(PropRange &range) {
+  ForEachBroadcastInput([&](size_t i, NDObject *original) {
+    if (original) {
+      BroadReduceFoldProp<PropRange::BROADCAST>(Input(i)->nd_.dims(), ndd_.dims, range);
+    }
+  });
+}
+
+void VfFusionOp::TileCollect(TileInfo &info) {
+  info.code_reserve += payload_.extra_code_bytes;
+  ForEachBroadcastInput([&](size_t i, NDObject *original) {
+    if (original) {
+      BroadReduceTileCollect<PropRange::BROADCAST>(Input(i)->nd_.dims(), ndd_.dims, info);
+    }
+  });
+}
 
 uint64_t VfFusionOp::EmitEx(uint64_t *payload) {
   std::array<uint64_t, kMaxPayloadWords * kPayloadSlotsPerWord> values{};
   size_t field = 0;
   for (size_t i = 0; i < input_count_; ++i) {
-    values[field++] = i == 0 ? lhs_->xbuf_ : i == 1 ? rhs_->xbuf_ : xhs_->data[i - 2]->xbuf_;
+    values[field++] = Input(i)->xbuf_;
   }
   values[field++] = xbuf_;
   for (int i = 0; i < xout_data_.out_num; ++i) {
     values[field++] = xout_data_.data[i]->xbuf_;
   }
   values[field++] = nd_.stride_back();
+  if (broadcast_inputs_) {
+    const auto width = nd_.lead_stride();
+    const size_t layout = field;
+    field += VfPayloadLayout::kInputStrides;
+    bool all_dense = true;
+    uint32_t scalar_inputs = 0;
+    int64_t group = nd_.stride_back() / width;
+    int64_t group_stride = group;
+    ForEachBroadcastInput([&](size_t i, NDObject *original) {
+      const auto &src = Input(i)->nd_;
+      if (!original || src.dims() == nd_.dims()) {
+        values[field++] = width;
+        return;
+      }
+      all_dense = false;
+      if (src[nd_.lead_idx()] != 1) {
+        values[field++] = 0;  // reuse the same vector in every row
+      } else {
+        scalar_inputs |= 1u << i;
+        values[field++] = src.lead_dim() != 1;
+        // Row scalars share the output's outer shape; their first live
+        // dimension may be padded in UB between two groups of rows.
+        if (src.lead_dim() > 1 && src.lead_dim() < group && src.lead_stride() != src.lead_dim()) {
+          group = src.lead_dim();
+          group_stride = src.lead_stride();
+        }
+      }
+    });
+    values[layout + VfPayloadLayout::kWidth] = all_dense ? nd_.stride_back() : width;
+    values[layout + VfPayloadLayout::kScalarInputs] = scalar_inputs;
+    values[layout + VfPayloadLayout::kRowsPerGroup] = all_dense ? 1 : group;
+    values[layout + VfPayloadLayout::kGroupStride] = group_stride;
+  }
   ASSERT(field == payload_.field_count);
   for (size_t i = 0; i < payload_.word_count; ++i) {
     payload[i] = 0;
@@ -1122,14 +1244,33 @@ std::string VfCceSourceEmitter::Emit(bool include_preamble) {
 }
 
 void VfCceSourceEmitter::EmitEntryPoint() {
-  source_ << "extern \"C\" [aicore] void " << EntryName(program_.nspace)
-          << "(__gm__ uint64_t *__restrict__ pc, uint64_t, uint64_t) {\n";
+  const auto mask = program_.partition.broadcast_inputs;
+  if (mask) {
+    source_ << "template <unsigned ScalarInputs> __aicore_inline__ void " << program_.nspace
+            << "_rows(__gm__ uint64_t *__restrict__ pc) {\n";
+  } else {
+    source_ << "extern \"C\" [aicore] void " << EntryName(program_.nspace)
+            << "(__gm__ uint64_t *__restrict__ pc, uint64_t, uint64_t) {\n";
+  }
   EmitPayloadBindings();
   source_ << "  __VEC_SCOPE__ {\n";
   EmitDeclarations();
   EmitBroadcastConstants();
   EmitChunkLoop();
   source_ << "  }\n}\n";
+  if (mask) {
+    const auto mask_field = program_.partition.inputs.size() + program_.partition.outputs.size() + 1 +
+                            VfPayloadLayout::kScalarInputs;
+    source_ << "extern \"C\" [aicore] void " << EntryName(program_.nspace)
+            << "(__gm__ uint64_t *__restrict__ pc, uint64_t, uint64_t) {\n"
+            << "  switch (" << program_.payload.DecodeField(mask_field) << ") {\n";
+    // Dispatch once on the scalar core. The payload limit admits at most four
+    // broadcast operands, so each SIMD loop has a fixed set of BRC loads.
+    for (auto subset = mask; subset; subset = (subset - 1) & mask) {
+      source_ << "    case " << subset << ": " << program_.nspace << "_rows<" << subset << ">(pc); break;\n";
+    }
+    source_ << "    default: " << program_.nspace << "_rows<0>(pc); break;\n  }\n}\n";
+  }
 }
 
 void VfCceSourceEmitter::EmitPayloadBindings() {
@@ -1144,7 +1285,19 @@ void VfCceSourceEmitter::EmitPayloadBindings() {
     source_ << "  __ubuf__ " << DataTypeCpp(type) << " *out" << i << " = (__ubuf__ " << DataTypeCpp(type) << " *)"
             << program_.payload.DecodeField(field) << ";\n";
   }
-  source_ << "  uint32_t count = static_cast<uint32_t>(" << program_.payload.DecodeField(field) << ");\n";
+  source_ << "  uint32_t count = static_cast<uint32_t>(" << program_.payload.DecodeField(field++) << ");\n";
+  if (program_.partition.broadcast_inputs) {
+    source_ << "  uint32_t width = " << program_.payload.DecodeField(field++) << ";\n";
+    ++field;  // scalar input mask, consumed by the entry point
+    source_ << "  uint16_t rows = " << program_.payload.DecodeField(field++) << ";\n";
+    source_ << "  uint32_t groupStride = " << program_.payload.DecodeField(field++) << ";\n";
+    source_ << "  uint16_t groups = count / (rows * width);\n";
+    for (size_t i = 0; i < program_.partition.inputs.size(); ++i) {
+      if (program_.partition.broadcast_inputs & (1u << i)) {
+        source_ << "  uint32_t stride" << i << " = " << program_.payload.DecodeField(field++) << ";\n";
+      }
+    }
+  }
 }
 
 void VfCceSourceEmitter::EmitDeclarations() {
@@ -1203,21 +1356,49 @@ void VfCceSourceEmitter::EmitBroadcastConstants() {
 }
 
 void VfCceSourceEmitter::EmitChunkLoop() {
-  source_ << "    uint32_t remaining = count;\n";
-  source_ << "    uint16_t repeat = static_cast<uint16_t>((count + sregLower - 1) / sregLower);\n";
+  const auto mask = program_.partition.broadcast_inputs;
+  const char *width = mask ? "width" : "count";
+  source_ << "    uint16_t repeat = static_cast<uint16_t>((" << width << " + sregLower - 1) / sregLower);\n";
+  if (mask) {
+    source_ << "    for (uint16_t g = 0; g < groups; ++g) {\n";
+    source_ << "    for (uint16_t r = 0; r < rows; ++r) {\n";
+    source_ << "      uint32_t row = g * rows + r;\n";
+    for (size_t i = 0; i < program_.partition.inputs.size(); ++i) {
+      if (mask & (1u << i)) {
+        auto type = program_.partition.inputs[i]->type_id_;
+        source_ << "      if constexpr (ScalarInputs & " << (1u << i) << ") vlds(vin" << i << ", in" << i
+                << ", (g * groupStride + r) * stride" << i << ", BRC_B" << ITEM_SIZE[type] * 8 << ");\n";
+      }
+    }
+  }
+  source_ << "    uint32_t remaining = " << width << ";\n";
   source_ << "    for (uint16_t i = 0; i < repeat; ++i) {\n";
+  source_ << "      uint32_t offset = " << (mask ? "row * width + " : "") << "i * sregLower;\n";
   source_ << "      vector_bool " << program_.mask_name << " = plt_" << program_.mask_suffix
           << "(remaining, POST_UPDATE);\n";
   EmitLoads();
   EmitInstructions();
   EmitStores();
   source_ << "    }\n";
+  if (mask) {
+    source_ << "    }\n    }\n";
+  }
 }
 
 void VfCceSourceEmitter::EmitLoads() {
   for (size_t i = 0; i < program_.partition.inputs.size(); ++i) {
-    source_ << "      vlds(vin" << i << ", in" << i << ", i * sregLower, "
-            << LoadDistribution(program_.partition.inputs[i]->type_id_, program_.max_type_size) << ");\n";
+    const bool broadcast = program_.partition.broadcast_inputs & (1u << i);
+    source_ << "      ";
+    if (broadcast) {
+      source_ << "if constexpr (!(ScalarInputs & " << (1u << i) << ")) ";
+    }
+    source_ << "vlds(vin" << i << ", in" << i << ", ";
+    if (broadcast) {
+      source_ << "row * stride" << i << " + i * sregLower";
+    } else {
+      source_ << "offset";
+    }
+    source_ << ", " << LoadDistribution(program_.partition.inputs[i]->type_id_, program_.max_type_size) << ");\n";
   }
 }
 
@@ -1231,7 +1412,7 @@ void VfCceSourceEmitter::EmitInstructions() {
 void VfCceSourceEmitter::EmitStores() {
   for (size_t i = 0; i < program_.partition.outputs.size(); ++i) {
     auto *output = program_.partition.outputs[i];
-    source_ << "      vsts(" << values_.at(output) << ", out" << i << ", i * sregLower"
+    source_ << "      vsts(" << values_.at(output) << ", out" << i << ", offset"
             << ", " << StoreDistribution(output->type_id_, program_.max_type_size) << ", " << program_.mask_name
             << ");\n";
   }
@@ -1429,10 +1610,10 @@ bool RewritePartition(BasicBlock &bb, const VfPartition &partition, uint64_t fun
     DeleteUnownedCustom(custom);
     return false;
   }
-  NDObject *insert = bb.Insert(insertion_point, custom);
+  NDObject *insert = bb.Insert(insertion_point, custom, partition.outputs.front());
   for (size_t i = 1; i < replacements.size(); ++i) {
     NDObject *next = bb.Next(insert);
-    insert = bb.Insert(next, replacements[i]);
+    insert = bb.Insert(next, replacements[i], partition.outputs[i]);
   }
 
   NodeSet members(partition.nodes.begin(), partition.nodes.end());
@@ -1460,13 +1641,11 @@ bool RewritePartition(BasicBlock &bb, const VfPartition &partition, uint64_t fun
   return true;
 }
 
-VfPayloadLayout::VfPayloadLayout(size_t input_count, size_t output_count)
-    : field_count(input_count + output_count + 1),
+VfPayloadLayout::VfPayloadLayout(const VfPartition &partition)
+    : field_count(partition.inputs.size() + partition.outputs.size() + 1 +
+                  (partition.broadcast_inputs ? kInputStrides + __builtin_popcount(partition.broadcast_inputs) : 0)),
       word_count((field_count + kPayloadSlotsPerWord - 1) / kPayloadSlotsPerWord),
       extra_code_bytes(word_count > 2 ? (word_count - 2) * sizeof(uint64_t) : 0) {}
-
-VfPayloadLayout::VfPayloadLayout(const VfPartition &partition)
-    : VfPayloadLayout(partition.inputs.size(), partition.outputs.size()) {}
 
 std::string VfPayloadLayout::DecodeField(size_t field) const { return PayloadFieldExpr(field); }
 
