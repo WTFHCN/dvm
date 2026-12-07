@@ -191,6 +191,18 @@ def test_logical_not(type, shape):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(dvm.Device.arch() != 'AscendC310', reason='C310 has a native boolean LogicalNot instruction')
+@pytest.mark.parametrize('tile_size', [65536 - 256, 65536, 65536 + 256])
+def test_logical_not_large_tile(tile_size):
+    t = Tester('vector')
+    mask = np.arange(2 * tile_size + 7) % 3 == 0
+    expected = np.logical_not(mask).view(np.uint8)
+    t.store_expect(t.logical_not(t.load(mask)), lambda out: np.array_equal(out.view(np.uint8), expected))
+    t.tile(0, 0, factor=tile_size)
+    assert t.run_check()
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32])
 @pytest.mark.parametrize('op, func', [(Tester.add, np.add), (Tester.mul, np.multiply), (Tester.div, np.divide),
                                       (Tester.maximum, np.maximum), (Tester.minimum, np.minimum)])
