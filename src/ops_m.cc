@@ -706,7 +706,7 @@ GmmOp::GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject 
 
 NDObject *GmmOp::Clone(CloneHelper &h) {
   auto bias = bias_ ? h.GetClone(bias_) : nullptr;
-  return new GmmOp(h.GetClone(lhs_), h.GetClone(rhs_), trans_a_, trans_b_, bias, group_list_, group_type_,
+  return new GmmOp(h.GetClone(lhs_), h.GetClone(rhs_), trans_a_, trans_b_, bias, h.GetClone(group_list_), group_type_,
                    group_list_type_);
 }
 
