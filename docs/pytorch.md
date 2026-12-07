@@ -1,64 +1,62 @@
 # 如何在TorchNPU中使用DVM
 
-本文面向希望在TorchNPU中使用DVM的开发者。主要介绍Inductor图模式、Eager模式、自定义算子三种执行方式下使用DVM进行算子融合加速的方法，最后简单说明TorchNPU当前对接支持DVM的的实现架构。
+TorchNPU 已集成 DVM。在昇腾 NPU 上，可以用 Inductor 编译模型、在 Eager 执行时捕获连续算子，也可以直接用 DVM Python 接口编写融合算子。
 
-TorchNPU支持多个不同版本。为了更好使用DVM能力，推荐使用TorchNPU 26.1.0及以上版本，并选择与PyTorch版本匹配的发行包。DVM当前支持的TorchNPU版本和开发分支如下：
+安装时请先匹配 CANN、PyTorch 和 `torch-npu`。下表列出正式版的配套关系。
 
-| PyTorch版本或开发分支 | TorchNPU发行标签或分支 |
-| --- | --- |
-| 2.7.1 | `v26.1.0-pytorch2.7.1` |
-| 2.9.0 | `v26.1.0-pytorch2.9.0` |
-| 2.10.0 | `v26.1.0-pytorch2.10.0` |
-| 2.11.0 | `v26.1.0-pytorch2.11.0` |
-| 2.12.0 | `v26.1.0-pytorch2.12.0` |
-| master | `master` |
+| TorchNPU 产品版本 | CANN | 配套 PyTorch |
+| --- | --- | --- |
+| 26.2.0 | 9.2.0 | 2.7.1、2.9.0、2.10.0、2.11.0、2.12.0、2.13.0、2.14.0 |
+| 26.1.1 | 9.1.X | 2.7.1、2.9.0、2.10.0、2.11.0、2.12.0 |
+| 26.1.0 | 9.1.0 | 2.7.1、2.9.0、2.10.0、2.11.0、2.12.0 |
 
-具体的CANN、PyTorch和TorchNPU配套关系以对应TorchNPU版本的发行说明为准。
+例如，TorchNPU 26.2.0 配套 PyTorch 2.13.0 时，安装包为 `torch-npu==2.13.0`，源码标签为 `v26.2.0-pytorch2.13.0`。其他组合的安装包可能带有 `.postN` 后缀。各版本的包名和安装步骤见 [TorchNPU 版本配套表](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.md)和[安装指南](https://github.com/Ascend/pytorch/blob/master/README.zh.md)。
 
 ## 1. 使用场景与配置
 
-通过不同使能方式，DVM已经支持了对不同用户使用场景和模式进行全场景算子融合加速的能力。并支持这些方式的组合使用。
-
 | DVM融合加速特性 | 支持场景 | 使用方法 |
 | --- | --- | --- |
-| Inductor图融合 | 基于Inductor子图进行算子融合，适用于可以compile构图场景 | 设置`TORCHINDUCTOR_NPU_BACKEND=dvm`，并调用`torch.compile(..., backend="inductor")` |
-| Eager无图融合 | 基于Eager下发算子进行实时算子捕获和融合加速，适用于无法compile构图场景 | 设置`TORCH_NPU_LAZY_FUSION=True`环境变量 |
-| 自定义融合 | 使用dvm原语自定义融合算子，适用于极致融合性能场景 | 使用`torch_npu._inductor.dvm.kernel`直接编写融合kernel代码 |
+| Inductor图融合 | 编译模型或函数，按子图融合算子 | 在 `torch.compile` 的 `options` 中选择 DVM，或设置进程默认后端 `TORCHINDUCTOR_NPU_BACKEND=dvm`（见 2.1 节） |
+| Eager无图融合 | 按 Eager 实际执行顺序融合连续算子 | 设置 `TORCH_NPU_LAZY_FUSION=True` |
+| 自定义融合 | 指定单个 Kernel 的输入、计算和输出 | 用 `torch_npu._inductor.dvm.kernel` 装饰手写的构图函数 |
 
 ### 1.1 配置汇总
 
-| 类型 | 配置项 | 推荐值或示例 | 说明 |
+以下 Python 配置的默认值以 TorchNPU `master` 为准。使用发行包时，可以在 Python 中通过 `from torch_npu._inductor import dvm` 查看安装版本的 `dvm.config`。[TorchNPU DVM 配置源码](https://github.com/Ascend/pytorch/blob/master/torch_npu/_inductor/dvm/config.py)
+
+| 类型 | 配置项 | 默认值（Python）或示例值（环境变量） | 说明 |
 | --- | --- | --- | --- |
-| 环境变量 | `TORCHINDUCTOR_NPU_BACKEND` | `dvm` | 使用Inductor图融合时必需，需在导入PyTorch前设置 |
+| 环境变量 | `TORCHINDUCTOR_NPU_BACKEND` | `dvm` | 指定 NPU Inductor 的进程默认后端，在启动 Python 前设置 |
 | 环境变量 | `TORCH_COMPILE_DEBUG` | `1` | 生成`torch_compile_debug`目录和`output_code.py` |
-| 环境变量 | `TORCHINDUCTOR_CACHE_DIR` | `/tmp/torchinductor_dvm` | 可选，指定独立的Inductor缓存目录 |
-| 环境变量 | `INDUCTOR_DVM_DEBUG_MODE` | `1` | 可选，DVM异常时同步设备并输出`dump`、`das`信息 |
-| 环境变量 | `INDUCTOR_DVM_ENABLE_MATMUL_FUSION` | `1` | 可选，仅用于支持DVM MatMul template融合的较新分支 |
+| 环境变量 | `TORCHINDUCTOR_CACHE_DIR` | `/tmp/torchinductor_dvm` | 指定 Inductor 缓存目录。排查代码生成时可使用新的空目录 |
+| 环境变量 | `INDUCTOR_ASCEND_CHECK_ACCURACY` | `1` | 在支持在线精度比对的版本中，用同一组输入对比 Inductor 生成的 DVM Kernel 和对应 FX 子图的输出 |
+| 环境变量 | `INDUCTOR_DVM_ENABLE_MATMUL_FUSION` | `1` | 开启 MatMul 与后续逐元素计算的模板融合，适用条件见 2.5 节 |
 | 环境变量 | `TORCH_NPU_LAZY_FUSION` | `True` | 开启Eager无图融合，需在导入`torch`或`torch_npu`前设置 |
 | `dvm.config` | `debug_mode` | `False` | 是否在DVM Kernel执行后进行同步和异常调试检查 |
-| `dvm.config` | `dump_fx_test` | `False` | 是否导出DVM融合子图的独立FX回归用例 |
-| `dvm.config` | `view_fusion_level` | `1` | View融合级别：`0`关闭，`1`要求末维步长为1，`2`始终开启 |
+| `dvm.config` | `dump_fx_test` | `False` | 设为 `True` 时将融合子图的独立 FX 回归用例写入 `./dvm_fx_regression_cases/` |
+| `dvm.config` | `vf_fusion` | `2` | Ascend 950（C310）向量函数（VF）融合。设为 `0` 关闭，`1` 对动态 Shape 使用保守规则，`2` 按形状相同的假设扩大候选范围。26.2.0 的 PyTorch 2.13.0 发行包默认为 `0` |
+| `dvm.config` | `view_fusion_level` | `1` | 控制 2 或 4 字节元素的非连续输入是否使用 `view_load`。`0` 关闭，`1` 要求末维步长为 1 且末维长度不为 1，`2` 允许普通 Vector Kernel 使用其他步长。Mix 关闭此优化，Spec、Split 和含 Concat 的 Kernel 最高使用级别 `1` |
 | `dvm.config` | `disable_post_reduce_fusion` | `False` | 是否禁止Reduce节点与后续节点继续融合 |
 | `dvm.config` | `enable_matmul_fusion` | `False` | 是否开启MatMul template融合，由`INDUCTOR_DVM_ENABLE_MATMUL_FUSION`在导入时初始化 |
-| `dvm.config` | `bf16_vector_keep_promoted` | `False` | 是否将发生类型提升的BF16 Vector计算结果转换回BF16 |
+| `dvm.config` | `bf16_vector_keep_promoted` | `False` | 在非 A5 设备上，设为 `True` 会把经 FP32 提升的 BF16 向量运算结果转回 BF16 |
 
-Python侧可以通过`from torch_npu._inductor import dvm`访问表中的`dvm.config`项。这些配置用于Inductor路径，会在相关后端模块加载时读取，应在首次调用`torch.compile`前设置；MatMul融合建议直接使用对应环境变量，并在导入PyTorch前设置。Eager无图融合不读取`dvm.config`，而是使用`TORCH_NPU_LAZY_FUSION`中的独立C++配置。
+MatMul 融合和在线精度比对的环境变量应在启动 Python 前设置。Python 侧的融合策略在首次编译前设置。手写 `@dvm.kernel` 时，`vf_fusion` 在装饰器构建 Kernel 时读取，`debug_mode` 在执行时读取。Eager 无图融合使用第 4 节的独立开关。
 
 ## 2. Inductor图融合
 
 ### 2.1 开启DVM后端
 
-环境变量需要在`import torch`或`import torch_npu`之前设置：
+TorchNPU 26.2.0 配套 PyTorch 2.13.0 的发行包及当前 `master` 支持按模型选择 DVM。给 `torch.compile(..., backend="inductor")` 传入 `options={"npu_backend": "dvm"}` 即可，见下一节的完整示例。显式指定的选项优先于进程默认后端。
+
+要让脚本中使用默认配置的 Inductor 编译都选择 DVM，可在启动 Python 前设置环境变量。此写法也适用于仅支持环境变量选择后端的旧版 TorchNPU。
 
 ```bash
 export TORCHINDUCTOR_NPU_BACKEND=dvm
+
+# 需要查看生成代码时，开启调试并使用新的缓存目录
 export TORCH_COMPILE_DEBUG=1
-
-# 可选：使用新目录避免复用其它后端生成的缓存
-export TORCHINDUCTOR_CACHE_DIR=/tmp/torchinductor_dvm
+export TORCHINDUCTOR_CACHE_DIR="$(mktemp -d)"
 ```
-
-其中，`TORCHINDUCTOR_NPU_BACKEND=dvm`将NPU Inductor后端切换为DVM；`TORCH_COMPILE_DEBUG=1`生成`torch_compile_debug`目录，便于检查`output_code.py`。环境变量只在Python进程初始化时读取，修改后需要重新启动Python进程。
 
 ### 2.2 静态Shape最小示例
 
@@ -77,17 +75,20 @@ class DvmDemo(torch.nn.Module):
 x = torch.randn((128, 128), device="npu", dtype=torch.float32)
 y = torch.randn((128, 128), device="npu", dtype=torch.float32)
 
-compiled_model = torch.compile(DvmDemo(), backend="inductor", dynamic=False)
+model = DvmDemo()
+compiled_model = torch.compile(
+    model, backend="inductor", dynamic=False, options={"npu_backend": "dvm"}
+)
 out = compiled_model(x, y)
-torch.npu.synchronize()
+torch.testing.assert_close(out, model(x, y))
 print(out.shape, out.device, out.dtype)
 ```
 
-`backend="inductor"`进入PyTorch Inductor；是否选择DVM由`TORCHINDUCTOR_NPU_BACKEND`决定。
+若已通过环境变量选择 DVM，以上调用可简写为 `torch.compile(model, backend="inductor", dynamic=False)`。
 
 ### 2.3 动态Shape与SymInt示例
 
-下面的模型把输入第0维显式标记为动态维度。`rows = x.shape[0]`在Dynamo/Inductor链路中以`torch.SymInt`表示，并且参与除法计算，因此生成的DVM Kernel既包含动态Tensor Shape，也包含独立的`SymInt`标量输入。
+沿用 2.1 节的 `TORCHINDUCTOR_NPU_BACKEND=dvm`。下面的模型将输入第 0 维标记为动态维度，并用行数 `rows = x.shape[0]` 计算输出，便于观察符号整数（`SymInt`）如何传入 Kernel。
 
 ```python
 import torch
@@ -170,11 +171,11 @@ dvm_fused_add_mul_relu_0 = dvm_fused_add_mul_relu_0_build
 - Kernel构建函数中是否出现`k.load`、`k.scalar`、`k.add`、`k.mul`、`k.sum`、`k.matmul`、`k.store`等DVM接口；
 - Wrapper调用处是否出现对应DVM Kernel的`.run(...)`。
 
-不满足DVM算子、数据类型、Shape或融合规则的节点会保留在Inductor fallback路径中，因此一个模型中可以同时存在DVM Kernel和fallback Kernel。
+同一份 `output_code.py` 可以同时包含多种执行路径。在当前 TorchNPU `master` 上，`@dvm.kernel` 和对应的 `.run(...)` 表示该子图交给 DVM。看到 `async_compile.import_fx(...)` 时，该子图会执行重建的 FX Graph。使用 Triton 模板的节点也可能单独生成 Kernel。
 
-### 2.5 较新分支的MatMul融合
+### 2.5 MatMul 与逐元素算子融合
 
-部分较新开发分支支持将`mm`、`bmm`、`addmm`或`baddbmm`与后续Pointwise计算生成为DVM Mix Kernel。使用前应先确认当前TorchNPU源码中的`torch_npu/_inductor/dvm/config.py`包含`enable_matmul_fusion`配置，然后设置：
+TorchNPU 26.2.0 配套 PyTorch 2.13.0 的发行包及当前 `master` 可将 `mm`、`bmm`、`addmm` 或 `baddbmm` 与后续逐元素计算生成为 DVM Mix Kernel。模板默认关闭。在启动 Python 前开启模板，再用 FP16 或 BF16 输入运行示例。
 
 ```bash
 export TORCHINDUCTOR_NPU_BACKEND=dvm
@@ -182,12 +183,23 @@ export INDUCTOR_DVM_ENABLE_MATMUL_FUSION=1
 export TORCH_COMPILE_DEBUG=1
 ```
 
-示例计算：
-
 ```python
+import torch
+import torch_npu
+
+
 class MatmulEpilogue(torch.nn.Module):
     def forward(self, a, b, residual):
         return (torch.mm(a, b) + residual) * 0.5
+
+
+a = torch.randn(128, 256, device="npu", dtype=torch.float16) * 0.1
+b = torch.randn(256, 128, device="npu", dtype=torch.float16) * 0.1
+residual = torch.randn(128, 128, device="npu", dtype=torch.float16)
+model = MatmulEpilogue()
+compiled_model = torch.compile(model, backend="inductor", dynamic=False)
+out = compiled_model(a, b, residual)
+torch.testing.assert_close(out, model(a, b, residual), rtol=1e-3, atol=1e-3)
 ```
 
 融合成功时，`output_code.py`通常会出现`ktype='mix'`和`k.matmul`：
@@ -204,7 +216,7 @@ def dvm_fused_add_mm_mul_0_build(k):
     k.store(out, dvm.float16)
 ```
 
-该开关不是所有26.1.0发行分支的固定配置。若当前分支没有`config.py`或`enable_matmul_fusion`，则不要设置或依赖该开关，具体支持范围以当前分支源码和测试用例为准。
+最终能否融合取决于 dtype、Shape、布局和后续算子。对需要按矩阵大小控制融合的模型，当前 `master` 还支持设置 `dvm.config.matmul_fusion_rule`。回调按 `(n, m, k)` 接收 `(m, k) @ (k, n)` 的维度，返回 `False` 可排除该形状。
 
 ## 3. DVM自定义算子
 
@@ -229,18 +241,16 @@ def fused_add_sum(k: dvm.Kernel):
     k.store(result)
 
 
-x = torch.randn((512, 128, 256), device="npu", dtype=torch.float32) * 0.1
-y = torch.randn((512, 1, 256), device="npu", dtype=torch.float32) * 0.1
-
-# 方式一：由DVM根据store信息创建输出Tensor
-out = fused_add_sum(x, y, 1.22)
-
-# 方式二：使用预先分配的输出Tensor
 out_buffer = torch.empty((1, 1, 256), device="npu", dtype=torch.float32)
-fused_add_sum.run(x, y, 1.22, out_buffer)
+for rows in (32, 48):
+    x = torch.randn((rows, 8, 256), device="npu", dtype=torch.float32) * 0.1
+    y = torch.randn((rows, 1, 256), device="npu", dtype=torch.float32) * 0.1
+    expected = (x + y + 1.22).sum(dim=(0, 1), keepdim=True)
 
-torch.npu.synchronize()
-torch.testing.assert_close(out, out_buffer, atol=1e-3, rtol=1e-3)
+    out = fused_add_sum(x, y, 1.22)  # 按 store 声明创建输出
+    fused_add_sum.run(x, y, 1.22, out_buffer)  # 写入已有输出
+    torch.testing.assert_close(out, expected)
+    torch.testing.assert_close(out_buffer, expected)
 ```
 
 示例中的`-1`表示该维度在运行时从输入Tensor获取；同时需要将`dyn_shape`设置为`True`。静态Shape Kernel可以使用具体维度并设置`dyn_shape=False`。
@@ -255,32 +265,30 @@ torch.testing.assert_close(out, out_buffer, atol=1e-3, rtol=1e-3)
 - `dvm.kernel`返回Python可调用的DVM Kernel，但不会自动注册`torch.library`算子Schema或Autograd实现；
 - 上述示例只覆盖前向计算。用于训练时，需要根据PyTorch自定义算子机制补充并验证反向实现。
 
-如果执行阶段报错，可以在启动Python前设置：
+排查异步执行错误时，在运行待检查的 Kernel 前开启同步调试。
 
-```bash
-export INDUCTOR_DVM_DEBUG_MODE=1
+```python
+from torch_npu._inductor import dvm
+
+dvm.config.debug_mode = True
 ```
 
-该模式会在DVM调用后同步设备；发生异常时打印Kernel名称、输入摘要、`dump`和`das`信息，便于定位生成指令与运行错误。
+此开关对手写 Kernel 和 Inductor 生成的 `@dvm.kernel` 都生效。执行后会同步设备，同步失败时打印 Kernel 名称、输入摘要、`dump` 和 `das`，然后重新抛出异常。测量性能时使用默认值 `False`。
 
 ## 4. Eager无图融合
 
-无图融合是DVM独有的算子融合方式。它在PyTorch Eager模式执行过程中实时捕获下发的算子序列，将其中可融合的算子实时生成融合算子并替换执行，从而加速网络模型。相比图模式，无图融合具有两个显著优势：
-
-1. 对用户代码无侵入：通过环境变量全局开启，不需要用户显式使用`torch.compile`；
-2. 对用户代码无约束：图模式需要谨慎实现代码以避免裂图和Guard开销，而无图融合直接基于Eager模式进行融合，无此类约束。
+在 Eager 模式下，TorchNPU 按实际调用顺序把支持的算子追加到待执行的 DVM 图。遇到同步、回退算子等融合边界时，TorchNPU 下发当前图，继续执行模型的 Python 代码。
 
 ### 4.1 开启方式和最小示例
 
-开关在TorchNPU动态库加载时读取，因此必须在启动Python前设置：
+将本节示例保存为 `eager_dvm_demo.py`。TorchNPU 加载动态库时读取总开关，因此在启动 Python 前设置环境变量。
 
 ```bash
 export TORCH_NPU_LAZY_FUSION=True
 python eager_dvm_demo.py
 ```
 
-Eager无图融合依赖异步TaskQueue，其默认配置`TASK_QUEUE_ENABLE=1`可以直接使用，通常无需显式设置。不要将其设为`0`，也不要同时使用`ASCEND_LAUNCH_BLOCKING=1`；与`torch.npu.NPUGraph`共同使用时保持默认值`1`。
-
+Eager 无图融合依赖异步 TaskQueue，通常使用默认值 `TASK_QUEUE_ENABLE=1` 即可。设置 `TASK_QUEUE_ENABLE=0`、`ASCEND_LAUNCH_BLOCKING=1` 或 `ASCEND_RT_LAUNCH_BLOCKING=1` 都会关闭队列。与 `torch.npu.NPUGraph` 共同使用时保持默认值 `1`。
 
 ```python
 import torch
@@ -293,16 +301,17 @@ y = torch.randn((1024, 1024), device="npu", dtype=torch.float32)
 # abs、add、sqrt和mul在运行时被追加到同一个待执行DVM图中。
 out = torch.sqrt(torch.abs(x) + torch.abs(y) + 1.0) * 0.5
 
-# NPU执行是异步的；同步、拷回CPU或后续fallback算子都会先Flush待执行图。
+# 同步会提交待执行的图，用同一组输入在 CPU 上核对结果。
 torch.npu.synchronize()
-print(out.cpu().shape)
+expected = torch.sqrt(torch.abs(x.cpu()) + torch.abs(y.cpu()) + 1.0) * 0.5
+torch.testing.assert_close(out.cpu(), expected)
 ```
 
 `TORCH_NPU_LAZY_FUSION`和其中的算子级配置会被C++静态对象缓存。修改环境变量配置后应启动新的Python进程，不能依赖在同一进程中修改`os.environ`来切换；如果总开关已开启，可以使用下面的Python接口在进程内控制融合区域。
 
 ### 4.2 按代码区域控制无图融合
 
-TorchNPU v26.2以后的版本提供`torch_npu.npu.lazy_fusion`模块，也可以通过`torch.npu.lazy_fusion`访问。以下接口以当前源码为准，使用前请确认安装的TorchNPU版本包含对应接口。环境变量是总开关，需在导入`torch`或`torch_npu`前设置`TORCH_NPU_LAZY_FUSION=True`；当总开关未开启时，Python接口不能单独开启无图融合。
+TorchNPU `master` 和 26.3.0-beta.1 的 PyTorch 2.10.0、2.13.0、2.14.0 标签提供 `torch_npu.npu.lazy_fusion`，也可通过 `torch.npu.lazy_fusion` 访问。26.2.0 正式版及上述预发行版的 PyTorch 2.11.0、2.12.0 标签使用 4.1 节的环境变量开关。运行本节和 4.6 节的区域控制示例时，仍需在启动 Python 前设置总开关 `TORCH_NPU_LAZY_FUSION=True`。[区域控制接口源码](https://github.com/Ascend/pytorch/blob/master/torch_npu/npu/lazy_fusion.py)
 
 | 接口 | 作用 |
 | --- | --- |
@@ -328,15 +337,15 @@ lazy_fusion.set_disable()
 x = torch.randn((1024, 1024), device="npu")
 
 with lazy_fusion.enabled():
-    x = torch.abs(x) + 1.0
+    value = torch.abs(x) + 1.0
     with lazy_fusion.disabled():
-        x = torch.sqrt(x)  # 此区域不使用无图融合
-    out = x * 0.5 + 1.0
+        value = torch.sqrt(value)
+    out = value * 0.5 + 1.0
 
-# 退出外层上下文后恢复为关闭状态；显式开启供后续代码使用。
+# 退出外层区域后，融合恢复为关闭状态，用同一输入计算 Eager 参考结果。
+expected = torch.sqrt(torch.abs(x) + 1.0) * 0.5 + 1.0
+torch.testing.assert_close(out, expected)
 lazy_fusion.set_enable()
-torch.npu.synchronize()
-print(out.shape)
 ```
 
 上下文支持嵌套，在正常退出或异常退出时恢复进入前的脚本侧状态；即使在上下文内部调用`set_enable()`或`set_disable()`，退出时也会恢复原状态。`enabled()`的参数必须是`bool`；两个`set_*`接口不接受参数，返回`None`，不会自动恢复状态。脚本侧开关默认开启，实际融合仍受总开关、TaskQueue以及算子支持范围等条件约束。
@@ -366,17 +375,17 @@ op-plugin在`op_plugin_functions.yaml`中用`dvm`标记可进入无图融合分�
 | Binary | `add`的Scalar/Tensor与`add_`的Tensor重载，`sub`/`sub_`的Tensor重载，`mul`、`div`、`pow`、`floor_divide`的Scalar/Tensor及相应in-place重载，以及`floor_divide.out` |
 | 比较与选择 | `eq`、`ne`、`gt`、`ge`、`lt`、`le`、`maximum`、`minimum`、`where`及`where.out` |
 | 激活与反向 | `sigmoid`、`tanh`/`tanh_`、`relu`/`relu_`、`leaky_relu`/`leaky_relu_`、`silu`，以及`sigmoid_backward`、`tanh_backward`、`gelu_backward`、`silu_backward`；GELU前向当前接入`tanh`近似的`out=`路径 |
-| Reduce | `sum`、`sum.dim_IntList`和`sum.out` |
+| Reduce | `sum`、`sum.dim_IntList` 和带维度及输出参数的 `sum.IntList_out` |
 | MatMul | `matmul`、`mm`、`bmm`、`addmm` |
 | BatchNorm | `native_batch_norm`、`native_batch_norm_backward`、`batch_norm_stats`、`batch_norm_gather_stats_with_counts`、`batch_norm_elemt`、`batch_norm_backward_elemt` |
 | Foreach | `_foreach_sqrt`/`_foreach_sqrt_`、`_foreach_add_`、`_foreach_mul_`、`_foreach_div_`、`_foreach_addcmul_`、`_foreach_addcdiv_`的部分Scalar或ScalarList重载 |
 | TorchNPU自定义算子 | `npu_swiglu`前向 |
 
-具体算子还会检查dtype、布局、Shape和可选参数，不满足条件时自动回退。精确范围以所用发行版本为准。
+各版本的精确范围可在 TorchNPU 所引用的 op-plugin 提交中查找带 `dvm` 标记的 Schema。[op-plugin 算子分发表](https://gitcode.com/Ascend/op-plugin/blob/5c4c980237d42f4069a309d01a37cc1f821d8bbf/op_plugin/config/op_plugin_functions.yaml)
 
 ### 4.5 确认是否发生融合
 
-Inductor使用的`TORCH_COMPILE_DEBUG`和`INDUCTOR_DVM_DEBUG_MODE`不适用于本节路径。Eager无图融合的源码调试参数附加在同一个`TORCH_NPU_LAZY_FUSION`字符串中，参数之间用空格分隔：
+要查看 Eager 无图融合实际捕获的算子，在 `TORCH_NPU_LAZY_FUSION` 中追加以空格分隔的调试参数。
 
 ```bash
 mkdir -p /tmp/dvm_lazy_dump
@@ -389,7 +398,7 @@ python eager_dvm_demo.py
 - `lazy_fusion_<pid>_graph.txt`：按PyTorch调用顺序记录输入、输出和`lazy_fusion_graph_<op...>`；
 - `lazy_fusion_<pid>_kernel.txt`：记录DVM切分前后的VGraph以及DAS反汇编。
 
-PyTorch Profiler中还可以看到`DvmFlush`和`Dvm::<op>`范围。判断实际融合内容时，以graph/kernel dump和设备侧Kernel记录为准。
+例如，4.1 节的示例在 Ascend950DT 上生成了 `lazy_fusion_graph_abs_abs_add_add_sqrt_mul`。打开 graph 文本可以看到两次 `abs` 的结果如何进入 `add`，再接标量加法、`sqrt` 和 `mul`。kernel 文本给出切分和下发指令，PyTorch Profiler 中还可以查看 `DvmFlush` 和 `Dvm::<op>` 范围。
 
 排查精度或执行问题时，可以在两个独立进程中分别关闭和开启环境变量，使用相同输入比较输出。支持上述Python接口的版本，也可以在已开启总开关的同一进程中分别使用`disabled()`和`enabled()`运行并比较；应保证两次的输入和模型状态相同。环境变量配置本身在进程内有缓存，修改后仍需重启进程。
 
@@ -451,12 +460,13 @@ dump开关也是进程级的，状态变化时会Flush当前待融合图，但�
 
 ### 5.1 编译和绑定关系
 
-TorchNPU通过以下结构集成DVM：
+以下路径位于 TorchNPU 源码树中。
 
 ```text
 Ascend/pytorch
 ├── third_party/dvm/dvm                         # DVM源码子模块
-├── CMakeLists.txt                              # 编译并链接libdvm.a
+├── third_party/dvm/CMakeLists.txt              # 从子模块构建 libdvm.a
+├── CMakeLists.txt                              # 将 libdvm.a 链接进 TorchNPU
 ├── third_party/op-plugin/op_plugin/config/
 │   └── op_plugin_functions.yaml                # Eager无图融合的算子Schema接入表
 ├── third_party/op-plugin/op_plugin/ops/dvm/
@@ -465,20 +475,25 @@ Ascend/pytorch
 │   └── lazy_fusion_kernel.*                    # 图管理、Tensor关联、Flush、CodeGen和Launch
 ├── torch_npu/csrc/core/npu/NPUQueue.cpp        # 原生任务入队和队列清空前触发Flush
 ├── torch_npu/csrc/inductor/dvm/pybind_api.*    # PyTorch Tensor与DVM的PyBind适配
-├── torch_npu/_inductor/__init__.py              # NPU Inductor后端选择
+├── torch_npu/npu/lazy_fusion.py                # Eager 融合和 dump 的 Python 区域开关
+├── torch_npu/utils/_dynamo.py                  # 解析 torch.compile 选项和默认后端
+├── torch_npu/_inductor/__init__.py             # 加载选中的 NPU Inductor 后端
 └── torch_npu/_inductor/dvm/
+    ├── __init__.py                             # @dvm.kernel 和执行封装
+    ├── config.py                               # DVM 配置和默认值
+    ├── initialization.py                       # 安装 DVM lowering 和调度规则
     ├── mlir_fusion.py                          # Inductor调度与DVM codegen接入
     ├── graph_build.py                          # 重建的FX Graph转换为DVM kernel源码
     └── op_emitter.py                           # ATen算子到k.*接口的映射
 ```
 
-构建TorchNPU时，顶层`CMakeLists.txt`会编译`third_party/dvm`并将`libdvm.a`链接到TorchNPU。`THDVM_init`随后注册`torch_npu._C.dvm`子模块，Python侧的`torch_npu._inductor.dvm`在此基础上封装`dvm.kernel`、数据类型和不同Kernel类型。
+从源码构建时，TorchNPU 使用所选版本锁定的 `third_party/dvm/dvm` 子模块提交。可在 TorchNPU 仓库执行 `git submodule status third_party/dvm/dvm third_party/op-plugin` 查看检出的 DVM 和 op-plugin 版本。`THDVM_init` 注册 `torch_npu._C.dvm`，供 Python 侧的 `dvm.kernel` 构建和运行 Kernel。
 
 Eager无图融合不经过`torch_npu._C.dvm`的Python接口，而是由op-plugin分发到`lazy_fusion::<op>`，再由`LazyFusionKernel`直接调用同一个DVM C++库。`op_plugin_functions.yaml`中的`dvm`标记决定哪些ATen Schema具有该分支。
 
 ### 5.2 Inductor图融合和自定义算子流程
 
-Inductor图融合和DVM自定义算子最终共用TorchNPU中的DVM PyBind与DVM runtime。Inductor路径复用MLIR后端已有的`traced_graph`机制跟踪Inductor IR融合边界，按融合后的节点重建FX Graph，再生成DVM代码：
+TorchNPU `master` 通过 `_load_dvm_backend()` 加载 DVM 自己的 lowering 和调度规则。图中的 `traced_graph` 是 DVM 和 MLIR 共用的跟踪机制。DVM 按 Inductor Scheduler 确定的融合边界重建 FX Graph，再把支持的运算生成 `k.*` 调用。生成的 Kernel 和手写 Kernel 共用 TorchNPU 的 PyBind 接口及 DVM runtime。
 
 ![DVM在TorchNPU中的对接流程](figures/pytorch_inductor_flow.svg)
 
@@ -495,8 +510,8 @@ Eager无图融合与前述路径共用DVM C++ runtime，但不经过Dynamo、FX�
 
 ### 6.1 设置了DVM后端但没有生成`@dvm.kernel`
 
-1. 确认环境变量在导入PyTorch前设置，并重启Python进程；
-2. 确认使用`torch.compile(..., backend="inductor")`；
+1. 确认使用 `torch.compile(..., backend="inductor")`，并检查 `options` 或环境变量选中的 NPU 后端。
+2. 在启动 Python 前设置 `TORCH_COMPILE_DEBUG=1`，查看本次运行生成的 `output_code.py`。
 3. 使用新的`TORCHINDUCTOR_CACHE_DIR`排除旧缓存；
 4. 检查当前子图的算子、数据类型和Shape是否被DVM支持；
 5. 查看同一`output_code.py`中是否生成了fallback Kernel。
@@ -515,7 +530,7 @@ Eager无图融合与前述路径共用DVM C++ runtime，但不经过Dynamo、FX�
 
 - TorchNPU、PyTorch和CANN版本；
 - NPU SoC型号；
-- 完整环境变量；
+- 与问题相关的 Inductor、DVM 和 TaskQueue 配置。
 - 最小复现代码；
 - `torch_compile_debug`中的FX Graph和`output_code.py`；
 - Inductor或DVM自定义算子问题对应的`dump`和`das`输出；
