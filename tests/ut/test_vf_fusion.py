@@ -924,6 +924,31 @@ def test_norm_broadcast_epilogue(variant, shape):
     assert "Custom." in t.das()
 
 
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+def test_spec_log_softmax_stage_load():
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester("vector:spec,dyn", use_pass_opt=True)
+    shape = t.int_array()
+    x = t.load([-1], "float32")
+    row_max = t.max(x, (-1,), True)
+    t.spec_next()
+    shifted = t.sub(x, t.broadcast(row_max, shape))
+    row_sum = t.sum(t.exp(shifted), (-1,), True)
+    t.spec_next()
+    out = t.store(t.sub(shifted, t.broadcast(t.log(row_sum), shape)))
+
+    rng = np.random.default_rng(7)
+    for dims in ((4, 128), (320, 50257), (4, 128)):
+        logits = rng.standard_normal(dims, dtype=np.float32)
+        centered = logits - logits.max(axis=-1, keepdims=True)
+        expected = centered - np.log(np.exp(centered).sum(axis=-1, keepdims=True))
+        shape.update(dims)
+        t.input(x, logits)
+        t.run()
+        assert t.check(out, expected)
+
+
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
 @pytest.mark.parametrize("output_count", [7, 8, 9])

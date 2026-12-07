@@ -2612,6 +2612,19 @@ class RemapKernel : public T {
 #define SET_SSTORE(op, st) do { (op)->insn_ = reinterpret_cast<uint64_t *>(st); } while (0)
 #define GET_SSTORE(op) reinterpret_cast<NDStore *>((op)->insn_)
 
+class SpecStageLoad : public NDLoad {
+ public:
+  explicit SpecStageLoad(NDStore *store) : NDLoad(nullptr, store->shape_ref_, store->type_id_), store_(store) {}
+  void Normalize(std::vector<NDObject *> &ops) override {
+    // A producer stage may replace the stored value during its own optimization.
+    shape_ref_ = store_->lhs_->shape_ref_;
+    NDLoad::Normalize(ops);
+  }
+
+ private:
+  NDStore *store_;
+};
+
 void _SpecVector::BuildFallKernel(bool dyn_shape) {
   struct _CloneHelper : public CloneHelper {
     IntArrayRef *GetClone(IntArrayRef *shape) override { return shape; }
@@ -2733,7 +2746,7 @@ void _SpecVector::BuildFallKernel(bool dyn_shape) {
           in_stage->kernel->Append(store);
           in_stage->StageStore(store);
         }
-        load = new NDLoad(nullptr, in->shape_ref_, in->type_id_);
+        load = new SpecStageLoad(store);
         out_stage->StageLoad(load, store);
       }
       out_stage->kernel->Append(load);
