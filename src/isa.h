@@ -210,6 +210,9 @@ enum vSimdInsnID {
   V_COPY_CUBE_TILE,  // [c310]
   V_AXPY,  // [c310]
   V_FMA,  // [c310] FP32 fused multiply-add
+  V_HPDIV,  // [c310]
+  V_HPDIVS,  // [c310]
+  V_SHPDIV,  // [c310]
   V_NONE,
 };
 
@@ -385,11 +388,11 @@ struct vUnary {
   uint64_t xn;
   uint64_t count;
   // pc[0]: xd
-  // pc[1]: xn(18) << 32 | count(16)
+  // pc[1]: xn(18) << 32 | count(32)
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vUnary &op) {
     op.xd = (head >> V_HEAD_EXT_OFFSET) & V_X_MASK;
     uint64_t data = pc[1];
-    op.count = data & 0xfffful;
+    op.count = data & 0xfffffffful;
     op.xn = data >> 32;
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vUnary &op) {

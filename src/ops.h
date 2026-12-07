@@ -942,6 +942,8 @@ enum BinarySOpType {
   ksDiv,
   kMaximums,
   kMinimums,
+  kHpDivs,
+  ksHpDiv,
   kBinarySOpEnd,
 };
 

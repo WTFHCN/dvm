@@ -360,6 +360,7 @@ static inline void RegDvmPy(const py::module &m) {
     .def("sub", &KernelPy::Binary<BinaryOpType::kSub>, "emit sub")
     .def("mul", &KernelPy::Binary<BinaryOpType::kMul>, "emit mul")
     .def("div", &KernelPy::Binary<BinaryOpType::kDiv>, "emit div")
+    .def("hpdiv", &KernelPy::Binary<BinaryOpType::kHpDiv>, "emit high-precision div")
     .def("pow", &KernelPy::Binary<BinaryOpType::kPow>, "emit pow")
     .def("maximum", &KernelPy::Binary<BinaryOpType::kMaximum>, "emit maximum")
     .def("minimum", &KernelPy::Binary<BinaryOpType::kMinimum>, "emit minimum")

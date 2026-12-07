@@ -15,7 +15,12 @@
  */
 #define _CCE_KERNEL_
 #define __VM_ARCH__ 310
+#define TILING_KEY_VAR 0UL
+#include "reg_compute/kernel_reg_compute_vec_binary_intf.h"
 #include "vm_aiv.h"
+
+static constexpr AscendC::Reg::DivSpecificMode kHpDivMode = {
+  AscendC::Reg::MaskMergeMode::ZEROING, true, AscendC::DivAlgo::PRECISION_0ULP_FTZ_TRUE};
 
 template <typename T>
 struct TypeGet;
@@ -421,6 +426,23 @@ DECLARE_BINARYS(vmins)
 
 DECLARE_BINARYS_EXT(vdiv)
 DECLARE_BINARYS_EXT(vsub)
+
+// Use the same FP32 compensation algorithm as CANN RealDiv.
+template <typename T, typename MergeMode>
+__simd_callee__ __aicore_inline__ void HpDiv(T &dst, T &src0, T &src1, vector_bool &mask, MergeMode) {
+  static_assert(std::is_same<T, RegTensor<float>>::value, "FP32 registers required");
+  AscendC::Reg::RegTensor<float> src0Reg;
+  AscendC::Reg::RegTensor<float> src1Reg;
+  AscendC::Reg::RegTensor<float> dstReg;
+  src0Reg.reg[0] = src0;
+  src1Reg.reg[0] = src1;
+  AscendC::Reg::Div<float, &kHpDivMode, AscendC::Reg::RegTensor<float>>(
+      dstReg, src0Reg, src1Reg, mask);
+  dst = dstReg.reg[0];
+}
+
+DECLARE_BINARY(HpDiv)
+DECLARE_BINARYS_EXT(HpDiv)
 
 #define DECLARE_CAST(T, U, ...)                                                          \
   template <ROUND R>                                                                     \
@@ -2677,6 +2699,7 @@ DEF_DISP_SIMD(V_ADD, BINARY(pc, vadd, head, tile, float))
 DEF_DISP_SIMD(V_SUB, BINARY(pc, vsub, head, tile, float))
 DEF_DISP_SIMD(V_MUL, BINARY(pc, vmul, head, tile, float))
 DEF_DISP_SIMD(V_DIV, BINARY(pc, vdiv, head, tile, float))
+DEF_DISP_SIMD(V_HPDIV, BINARY(pc, HpDiv, head, tile, float))
 DEF_DISP_SIMD(V_MIN, BINARY(pc, vmin, head, tile, float))
 DEF_DISP_SIMD(V_MAX, BINARY(pc, vmax, head, tile, float))
 
@@ -2758,8 +2781,10 @@ DEF_DISP_SIMD(V_CAST_BF16_TO_INT32, (Cast<int32_t, bfloat16_t, ROUND::A>(pc, hea
 DEF_DISP_SIMD(V_CAST_FP32_TO_BF16, (Cast<bfloat16_t, float, ROUND::R>(pc, head, tile)))
 
 DEF_DISP_SIMD(V_SDIV, BINARYS_EXT(pc, vdiv, head, float, false))
+DEF_DISP_SIMD(V_SHPDIV, BINARYS_EXT(pc, HpDiv, head, float, false))
 DEF_DISP_SIMD(V_SDIV_FP16, BINARYS_EXT(pc, vdiv, head, half, false))
 DEF_DISP_SIMD(V_DIVS, BINARYS_EXT(pc, vdiv, head, float, true))
+DEF_DISP_SIMD(V_HPDIVS, BINARYS_EXT(pc, HpDiv, head, float, true))
 DEF_DISP_SIMD(V_DIVS_FP16, BINARYS_EXT(pc, vdiv, head, half, true))
 
 DEF_DISP_SIMD(V_ABS_INT32, UNARY(pc, vabs, head, tile, int32_t))

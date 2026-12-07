@@ -202,7 +202,6 @@ class VfCceSourceEmitter {
 
  private:
   void BuildProgramState();
-  void EmitPreamble();
   void EmitEntryPoint();
   void EmitPayloadBindings();
   void EmitDeclarations();

@@ -61,6 +61,7 @@ static const InsnIdTable binary_id_list[] = {
   {"Minimum", {V_NONE, V_MIN_FP16, V_MIN_BF16, V_MIN, V_MIN_INT32, V_NONE}},
   {"LogicalAnd", {V_LOGICAL_AND_BOOL, V_MIN_FP16, V_MAX_BF16, V_MIN, V_MIN_INT32, V_NONE}},
   {"LogicalOr", {V_LOGICAL_OR_BOOL, V_MAX_FP16, V_MIN_BF16, V_MAX, V_MAX_INT32, V_NONE}},
+  {"HpDiv", {V_NONE, V_NONE, V_NONE, V_HPDIV, V_NONE, V_NONE}},
   {"FmaScalar", {V_NONE, V_NONE, V_NONE, V_FMA, V_NONE, V_NONE}}};
 
 static const InsnIdTable binarys_id_list[] = {
@@ -76,7 +77,9 @@ static const InsnIdTable binarys_id_list[] = {
   {"Div", {V_NONE, V_DIVS_FP16, V_NONE, V_DIVS, V_NONE, V_NONE}},
   {"ScalarDiv", {V_NONE, V_SDIV_FP16, V_NONE, V_SDIV, V_NONE, V_NONE}},
   {"Maximum", {V_NONE, V_MAXS_FP16, V_MAXS_BF16, V_MAXS, V_MAXS_INT32, V_NONE}},
-  {"Minimum", {V_NONE, V_MINS_FP16, V_MINS_BF16, V_MINS, V_MINS_INT32, V_NONE}}};
+  {"Minimum", {V_NONE, V_MINS_FP16, V_MINS_BF16, V_MINS, V_MINS_INT32, V_NONE}},
+  {"HpDiv", {V_NONE, V_NONE, V_NONE, V_HPDIVS, V_NONE, V_NONE}},
+  {"ScalarHpDiv", {V_NONE, V_NONE, V_NONE, V_SHPDIV, V_NONE, V_NONE}}};
 
 static const vSimdInsnID cast_id_list[DataType::kDataTypeEnd][DataType::kDataTypeEnd] = {
   {V_NONE, V_CAST_BOOL_TO_FP16, V_NONE, V_NONE, V_NONE, V_NONE},                                           // V_BOOL
