@@ -132,8 +132,9 @@ void ObjectList::Build(const std::vector<NDObject *> &objects, bool reindex) {
   }
 }
 
-BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker, bool is_dynamic)
-    : is_dynamic_(is_dynamic), tracker_(tracker) {
+BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker, bool is_dynamic,
+                       CloneAliases *aliases)
+    : is_dynamic_(is_dynamic), tracker_(tracker), clone_aliases_(aliases) {
   // build linked list from objects
   ObjectList::Build(objects, true);
   for (auto obj : objects) {
@@ -175,7 +176,7 @@ void BasicBlock::Export(std::vector<NDObject *> &objects) {
   }
 }
 
-NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
+NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object, NDObject *origin) {
   if (pos == object) {
     return object;
   }
@@ -185,6 +186,7 @@ NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
   AddInputs(object);
   // object should be deleted by owner
   news_.push_back(object);
+  if (origin) RecordCloneAlias(origin, object);
   return object;
 }
 
@@ -500,7 +502,7 @@ void EliminateReshape(BasicBlock &bb) {
           std::vector<NDObject *> stuff_ops;
           copy->Normalize(stuff_ops);
           ASSERT(stuff_ops.empty());
-          bb.Insert(op, copy);
+          bb.Insert(op, copy, op);
           lhs = copy;
           break;
         }
@@ -579,7 +581,7 @@ void VectorDoubleBuffer(BasicBlock &bb) {
     auto load = info->load;
     auto copy = new CopyOp(load);
     copy->Normalize(stuff_ops);
-    bb.Insert(info->start_ref_op, copy);
+    bb.Insert(info->start_ref_op, copy, load);
     bb.ReplaceAllUses(load, copy);
     auto end_tm = info->start_ref + 1;
     info->end_ref = end_tm;
@@ -598,7 +600,7 @@ void VectorDoubleBuffer(BasicBlock &bb) {
     if (int span = get_simd_span(input); span > MIN_DB_SPAN && span + STORE_SPAN > total_tm) {
       auto copy = new CopyOp(input);
       copy->Normalize(stuff_ops);
-      bb.Insert(bb.Next(input), copy);
+      bb.Insert(bb.Next(input), copy, input);
       bb.UpdateInput(store, input, copy);
       total_tm++;
     }
@@ -739,6 +741,7 @@ bool RepairFork(BasicBlock &bb, NDObject *fork) {
     if (user->IsStore()) continue;
     DiamondCloneHelper helper(&bb, fork);
     auto fork_clone = helper.GetClone(fork);
+    bb.RecordCloneAlias(fork, fork_clone);
     if (user->GetObjectType() == kSplitOp) {
       for (auto sib : static_cast<SplitOp *>(user)->main_->siblings_)
         if (sib->lhs_ == fork) { bb.UpdateInput(sib, fork, fork_clone); break; }
@@ -819,7 +822,7 @@ void AxpyFusion(BasicBlock &bb) {
           fused->Normalize(stuff);
           ASSERT(stuff.empty());
         }
-        bb.Insert(obj, fused);
+        bb.Insert(obj, fused, obj);
         bb.ReplaceAllUses(obj, fused);
         bb.Erase(obj);
         bb.Erase(mul);

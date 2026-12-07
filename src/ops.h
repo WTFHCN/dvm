@@ -412,6 +412,7 @@ class VectorKernel;
 #define OBJ_FLAG_REUSE_RHS 8
 #define OBJ_FLAG_DEAD 16
 #define OBJ_FLAG_STC_ALLOC 32
+#define OBJ_FLAG_VF_FOLDED_BROADCAST 64
 
 #define OBJ_FLAG_FLEX_REUSE_WS (1u << 15)
 #define OBJ_FLAG_LOAD_FROM_CC (1u << 12)

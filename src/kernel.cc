@@ -804,7 +804,7 @@ class CodeGenHelper {
     forward_event_num_ = g_system.EventNum() - kernel_.tile_info_.event_reserve;
     uint64_t *code_ptr = reinterpret_cast<uint64_t *>(code_begin);
     static_xbuf_ = code_reserve;
-    dyn_xbuf_ = kernel_.local_mem_size_ - xbuf_size_;
+    dyn_xbuf_ = kernel_.local_mem_size_;
     static_remain_ = kernel_.static_ops_.size();
     if (auto comm = kernel_.comm_op_) {
       for (size_t i = 0; i < kernel_.load_num_; ++i) {
@@ -1134,15 +1134,15 @@ class CodeGenHelper {
         xbuf = free_xbuf_.Pop().first;
         return nullptr;
       }
-      if (static_xbuf_ + static_remain_ * xbuf_size_ > dyn_xbuf_) {
+      if (static_xbuf_ + (static_remain_ + 1) * xbuf_size_ > dyn_xbuf_) {
         auto &op = free_xbuf_.Pop();
         xbuf = op.first;
         return op.second;
       }
     }
-    ASSERT(static_xbuf_ <= dyn_xbuf_);
-    xbuf = dyn_xbuf_;
+    ASSERT(static_xbuf_ + xbuf_size_ <= dyn_xbuf_);
     dyn_xbuf_ -= xbuf_size_;
+    xbuf = dyn_xbuf_;
     return nullptr;
   }
 
@@ -1151,7 +1151,7 @@ class CodeGenHelper {
     static_xbuf_ += op->NeedFullXbuf() ? kernel_.tile_size_ * ITEM_SIZE[op->type_id_]
                                        : op->nd_.stride_back() * ITEM_SIZE[op->type_id_];
     static_remain_--;
-    ASSERT(static_xbuf_ <= dyn_xbuf_ + xbuf_size_);
+    ASSERT(static_xbuf_ <= dyn_xbuf_);
   }
 
   NDObject *AllocOutXBuf(NDObject *obj) {
@@ -1253,6 +1253,9 @@ class CodeGenHelper {
 #endif // DVM_ARCH_GPU
 
 void VectorKernel::BuildDomain() {
+  if (g_system.vf_fusion_ && g_system.Arch() == kAiCore_C310) {
+    pass::FoldVfBroadcastInputs(objects_);
+  }
   uint32_t one_bits = 0;
   auto select_dom = [this, &one_bits](NDObject *cand) -> bool {
     auto &dom_nd = dom_->nd_;
@@ -2890,7 +2893,7 @@ bool VKernelS::NormBuild() {
     if (!Normalize(true)) {
       return false;
     }
-    Optimize<false>(objects_, build_ops_);
+    Optimize<false>(objects_, adopt_ops_, &clone_aliases_);
     StaticInit(objects_);
     SchInit(objects_);
   }
@@ -2898,11 +2901,26 @@ bool VKernelS::NormBuild() {
   return true;
 }
 
+static void BindCloneAliases(NDObject *op, NDObject *clone, CloneHelper &helper, const pass::CloneAliases &aliases) {
+  // A later pass can replace an earlier result, e.g. Mul -> Custom -> Copy.
+  auto it = std::lower_bound(aliases.begin(), aliases.end(), pass::CloneAlias{op, nullptr});
+  for (; it != aliases.end() && it->origin == op; ++it) {
+    helper.SetClone(it->replacement, clone);
+    BindCloneAliases(it->replacement, clone, helper, aliases);
+  }
+}
+
+NDObject *VKernelS::CloneBuildOp(NDObject *op, CloneHelper &helper) const {
+  auto *clone = op->CloneUpdate(helper);
+  BindCloneAliases(op, clone, helper, clone_aliases_);
+  return clone;
+}
+
 void VKernelS::Clone(VKernel *base, CloneHelper &helper) {
   auto k = static_cast<VKernelS *>(base);
   tiles_ = k->tiles_;
   for (auto op : k->build_ops_) {
-    Append(op->CloneUpdate(helper));
+    Append(k->CloneBuildOp(op, helper));
   }
 }
 
@@ -3011,7 +3029,7 @@ void _SpecVector::Clone(VKernel *base, CloneHelper &helper) {
       ASSERT(k->stage_ids_[i] == last_stage_ + 1);
       Next();
     }
-    Append(op->CloneUpdate(helper));
+    Append(k->CloneBuildOp(op, helper));
   }
 }
 
@@ -3064,6 +3082,9 @@ uint64_t SpecVector<dyn_shape>::CodeGen() {
     if (auto ret = SpecReduceCodeGen(this, sch_gen_, live_peak); ret != -1) {
       use_fall_ = false;
       return ret;
+    }
+    return FallCodeGen();
+  }
     }
     return FallCodeGen();
   }
