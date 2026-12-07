@@ -1205,7 +1205,7 @@ NDAccess *NDLoad::CloneBind() {
       return size;
     }
     NDObject *Clone(CloneHelper &h) override {
-      return new _BindOp(static_cast<NDAccess *>(h.GetClone(this)));
+      return new _BindOp(static_cast<NDAccess *>(h.GetClone(LoadBind())));
     }
     void Dump(bool verbose, std::ostringstream &oss) override { oss << "BindLoad"; }
     AccessBind bind_;
@@ -1375,7 +1375,7 @@ NDAccess *NDViewLoad::CloneBind() {
       bind_.EmitBind(k, this);
       return size;
     }
-    NDObject *Clone(CloneHelper &h) override { return new _BindOp(static_cast<NDViewLoad *>(h.GetClone(this))); }
+    NDObject *Clone(CloneHelper &h) override { return new _BindOp(static_cast<NDViewLoad *>(h.GetClone(LoadBind()))); }
     void Dump(bool verbose, std::ostringstream &oss) override { oss << "ViewBindLoad"; }
     AccessBind bind_;
   };

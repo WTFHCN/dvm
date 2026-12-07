@@ -60,6 +60,33 @@ def test_clone_vector_dyn():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize('view_load', [False, True], ids=["load", "view_load"])
+def test_clone_vector_dyn_bind_load(view_load):
+    """Clone a graph after broker diamond rewriting introduces bound loads."""
+    t = Tester("vector:dyn")
+    ax = t.view_load([], [1, 1], "float32") if view_load else t.load([], "float32")
+    x = t.broadcast(ax, [8, 16])
+    x = t.reshape(x, [8, 16, 1])
+    x = t.broadcast(x, [8, 16, 32])
+    x = t.reshape(x, [8, 512])
+    y = t.broadcast(t.mul(ax, 0.1), [8, 512])
+    out = t.store(t.add(x, y))
+
+    data = np.arange(1, 9, dtype=np.float32).reshape(8, 1)
+    t.input(ax, data)
+    t.run()
+    assert t.check(out, np.broadcast_to(data + data * 0.1, (8, 512)), 1e-4)
+    assert ("ViewBindLoad" if view_load else "BindLoad") in t.dump_r()
+
+    t2 = Tester("vector:dyn")
+    ax2, out2 = t2.clone(t, [ax, out])
+    data2 = data + 0.5
+    t2.input(ax2, data2)
+    t2.run()
+    assert t2.check(out2, np.broadcast_to(data2 + data2 * 0.1, (8, 512)), 1e-4)
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_clone_vector_spec():
     t = Tester("vector:spec")
     a = np.random.normal(0, 1, [10, 6000]).astype(np.float32)

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -45,7 +46,7 @@ namespace dvm::pass {
 
 constexpr int kSameShapeMode = 2;
 
-constexpr char kVfCodegenVersion[] = "c310-vf-v19";
+constexpr char kVfCodegenVersion[] = "c310-vf-v20";
 
 using NodeSet = std::unordered_set<NDObject *>;
 
@@ -647,6 +648,12 @@ const char *CompareScalarIntrinsic(int op) { return FindIntrinsic(kCompareScalar
 bool IsScalarDivision(int op) { return op == kDivs || op == ksDiv; }
 
 std::string FloatLiteral(float value) {
+  if (std::isinf(value)) {
+    return std::signbit(value) ? "(-__builtin_inff())" : "__builtin_inff()";
+  }
+  if (std::isnan(value)) {
+    return "__builtin_nanf(\"\")";
+  }
   std::ostringstream stream;
   stream << std::showpoint << std::setprecision(std::numeric_limits<float>::max_digits10) << value << 'f';
   return stream.str();
@@ -1375,16 +1382,41 @@ VfFusionCompiler::FunctionMap VfFusionCompiler::CompileAndRegister(const std::ve
     DvmException("cannot create VF JIT cache directory");
   }
 
+  struct TempDirGuard {
+    std::filesystem::path dir;
+    ~TempDirGuard() {
+      if (!dir.empty()) {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+      }
+    }
+  };
+
+  std::string tmp_dir_template = (cache_root / ("." + registration_namespace + ".XXXXXX")).string();
+  char *tmp_dir_cstr = mkdtemp(tmp_dir_template.data());
+  if (tmp_dir_cstr == nullptr) {
+    DvmException("cannot create VF JIT temporary directory");
+  }
+  TempDirGuard tmp_dir_guard{std::filesystem::path(tmp_dir_cstr)};
+
+  const auto tmp_prefix = tmp_dir_guard.dir / registration_namespace;
+  const auto tmp_cce_path = tmp_prefix.string() + ".cce";
+  const auto tmp_bin_path = tmp_prefix.string() + ".o";
+  const auto source = is_bundle ? BuildVfBundleCceSource(units, registration_namespace)
+                                : BuildVfCceSource(*units.front().partition, units.front().nspace);
+  if (!WriteFile(tmp_cce_path, source)) {
+    DvmException("cannot write VF JIT source files");
+  }
+  CompileVfSource(tmp_cce_path, tmp_bin_path);
+  g_system.RegCustom(registration_namespace, tmp_bin_path);
+
   const auto prefix = cache_root / registration_namespace;
   const auto cce_path = prefix.string() + ".cce";
   const auto bin_path = prefix.string() + ".o";
-  const auto source = is_bundle ? BuildVfBundleCceSource(units, registration_namespace)
-                                : BuildVfCceSource(*units.front().partition, units.front().nspace);
-  if (!WriteFile(cce_path, source)) {
-    DvmException("cannot write VF JIT source files");
-  }
-  CompileVfSource(cce_path, bin_path);
-  g_system.RegCustom(registration_namespace, bin_path);
+  std::filesystem::rename(tmp_cce_path, cce_path, fs_error);
+  fs_error.clear();
+  std::filesystem::rename(tmp_bin_path, bin_path, fs_error);
+
   cache.insert(cache_key);
   return ResolveFunctions(units, registration_namespace);
 }
