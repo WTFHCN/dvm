@@ -108,6 +108,16 @@ class BasicBlock : public ObjectList {
     return idx != -1 && edges_[idx].next != -1;
   }
 
+  NDObject *GetSingleUser(NDObject *object) const {
+    auto head = GetHead(object);
+    if (head == -1) return nullptr;
+    auto *user = edges_[head].user;
+    for (auto idx = edges_[head].next; idx != -1; idx = edges_[idx].next) {
+      if (edges_[idx].user != user) return nullptr;
+    }
+    return user;
+  }
+
   inline void AddUser(NDObject *obj, NDObject *new_user) {
     edges_.push_back({GetHead(obj), new_user});
     SetHead(obj, static_cast<int>(edges_.size() - 1));
@@ -180,11 +190,7 @@ void ReorderLoad(BasicBlock &block);
 // For debug
 void PrintPeakLive(BasicBlock &bb);
 
-/// @brief Reorder objects, to minimum peak live variables
-/// @details there are two methods now.
-/// The heuristic version is quick but sometimes give suboptimal results.
-/// The DP version is slow but give optimal results.
-/// Currently we use the heuristic method.
+/// @brief Reduce peak liveness by reordering independent operations and delaying single-use pointwise results.
 void CompactPeakLiveness(BasicBlock &bb);
 
 /// @brief Eliminate Reshape Objects if possible

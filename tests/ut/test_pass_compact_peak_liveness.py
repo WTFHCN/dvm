@@ -28,6 +28,39 @@ def assert_liveness_compacked(capfd):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("producer", ["cast", "add"])
+def test_sink_single_use_pointwise(capfd, producer):
+    t = Tester()
+    x_data = np.arange(-8, 8, dtype=np.float32)
+    weights = np.arange(1, 17, dtype=np.float16 if producer == "cast" else np.float32)
+    x = t.load(x_data)
+    w = t.load(weights)
+    if producer == "cast":
+        weight = t.cast(w, "float32")
+    else:
+        weight = t.add(w, w)
+        weights = weights + weights
+    value = t.add(t.abs(x), t.mul(x, x))
+    t.store_expect(t.mul(value, weight), (np.abs(x_data) + x_data * x_data) * weights, eps=0)
+    t.set_passes("PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
+    assert t.run_check()
+    assert_liveness_compacked(capfd)
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_cast_with_two_consumers():
+    t = Tester()
+    weights = np.arange(-8, 8, dtype=np.float16)
+    x_data = np.arange(16, dtype=np.float32)
+    x = t.load(x_data)
+    weight = t.cast(t.load(weights), "float32")
+    t.store_expect(t.add(weight, x), weights + x_data, eps=0)
+    t.store_expect(t.mul(weight, weight), np.square(weights), eps=0)
+    t.set_passes("CompactPeakLiveness")
+    assert t.run_check()
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('ktype', ["vector", "vector:dyn"])
 def test_elemwise_1(capfd, ktype):
     t = Tester(ktype)

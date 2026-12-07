@@ -1475,7 +1475,6 @@ bool RewritePartition(BasicBlock &bb, const VfPartition &partition, uint64_t fun
       const auto occurrences = CountInputOccurrences(user, old);
       for (size_t occurrence = 0; occurrence < occurrences; ++occurrence) {
         bb.UpdateInput(user, old, replacement);
-        bb.AddUser(replacement, user);
       }
     }
   }

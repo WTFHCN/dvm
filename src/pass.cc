@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <queue>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -45,37 +46,42 @@ size_t GetInputsNum(NDObject *obj) {
 constexpr int STATIC_LIVE = 2;
 constexpr int DYN_LIVE = 1;
 
-size_t LivenessAnalyze(BasicBlock &bb, std::unordered_map<NDObject *, int> &lives) {
+struct LivePressure {
+  size_t peak;
+  size_t total;
+};
+
+LivePressure LivenessAnalyze(BasicBlock &bb, std::vector<uint8_t> &lives) {
+  lives.assign(bb.capacity(), 0);
   for (NDObject *obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
     if (obj->IsLoad()) {
-      lives[obj] = STATIC_LIVE;
+      lives[obj->index_] = STATIC_LIVE;
     } else if (obj->IsStore()) {
-      lives[obj->lhs_] = STATIC_LIVE;
+      lives[obj->lhs_->index_] = STATIC_LIVE;
     }
   }
-  size_t current = lives.size();
-  size_t peak = current;
+  size_t current = std::count(lives.begin(), lives.end(), STATIC_LIVE);
+  LivePressure pressure{current, 0};
   for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
-    if (!lives.count(obj)) {
+    if (!lives[obj->index_]) {
       continue;
     }
     obj->ForInput([&lives, &current](NDObject *in) {
-      if (auto it = lives.find(in); it == lives.end()) {
+      if (!lives[in->index_]) {
         current++;
-        lives[in] = DYN_LIVE;
+        lives[in->index_] = DYN_LIVE;
       }
     });
-    if (current > peak) {
-      peak = current;
-    }
-    if (lives[obj] == DYN_LIVE) {
+    pressure.peak = std::max(pressure.peak, current);
+    pressure.total += current;
+    if (lives[obj->index_] == DYN_LIVE) {
       current--;
     }
   }
-  return peak;
+  return pressure;
 }
 
-std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_map<NDObject *, int> &lives) {
+std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, const std::vector<uint8_t> &lives) {
   // Preprocess, calculate points of all objects
   std::unordered_map<NDObject *, int64_t> points;
   std::unordered_map<NDObject *, int64_t> heights;
@@ -95,7 +101,7 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_m
       point += B3;
     }
     obj->ForInput([&lives, &point](NDObject *in) {
-      if (lives[in] == DYN_LIVE) {
+      if (lives[in->index_] == DYN_LIVE) {
         point += B2;
       }
     });
@@ -124,6 +130,29 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_m
     }
   }
   return res;
+}
+
+bool IsPointwise(ObjectType type) {
+  return type == kUnary || type == kBinary || type == kBinaryS || type == kCast || type == kBitcast ||
+         type == kCompare || type == kCompareS || type == kSelect || type == kPower || type == kFma;
+}
+
+bool SinkSingleUsePointwise(BasicBlock &bb, const std::vector<NDObject *> &order, const std::vector<uint8_t> &lives) {
+  bool changed = false;
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    auto *op = *it;
+    if (!IsPointwise(op->GetObjectType()) || lives[op->index_] != DYN_LIVE) continue;
+    auto *user = bb.GetSingleUser(op);
+    if (!user || bb.Next(op) == user) continue;
+    // Sinking a result should not keep its temporary operands alive for longer.
+    bool fixed_inputs = true;
+    op->ForInput([&](NDObject *in) { fixed_inputs &= lives[in->index_] == STATIC_LIVE; });
+    if (fixed_inputs) {
+      bb.Move(user, op);
+      changed = true;
+    }
+  }
+  return changed;
 }
 }  // namespace
 
@@ -492,22 +521,29 @@ void InsertRemovePad(BasicBlock &block) {
 }
 
 void PrintPeakLive(BasicBlock &bb) {
-  std::unordered_map<NDObject *, int> lives;
-  auto maxlive = LivenessAnalyze(bb, lives);
-  std::cout << "peak live: " << maxlive << std::endl;
+  std::vector<uint8_t> lives;
+  std::cout << "peak live: " << LivenessAnalyze(bb, lives).peak << std::endl;
 }
 
 void CompactPeakLiveness(BasicBlock &bb) {
-  std::vector<NDObject *> backup = bb.ToVector<false>();
-  std::unordered_map<NDObject *, int> lives;
-  auto old_peak = LivenessAnalyze(bb, lives);
+  auto best_order = bb.ToVector<false>();
+  std::vector<uint8_t> lives;
+  auto best = LivenessAnalyze(bb, lives);
   auto new_order = ReorderObjectsHeuristic(bb, lives);
   bb.Build(new_order, false);
-  lives.clear();
-  auto new_peak = LivenessAnalyze(bb, lives);
-  if (new_peak >= old_peak) {
-    // Reorder cause a bad result, rollback
-    bb.Build(backup, false);
+  auto reordered = LivenessAnalyze(bb, lives);
+  if (reordered.peak < best.peak) {
+    best_order = std::move(new_order);
+    best = reordered;
+  } else {
+    bb.Build(best_order, false);
+  }
+  if (SinkSingleUsePointwise(bb, best_order, lives)) {
+    auto sunk = LivenessAnalyze(bb, lives);
+    // An equal peak elsewhere can hide a shorter live range across a long branch.
+    if (std::tie(sunk.peak, sunk.total) >= std::tie(best.peak, best.total)) {
+      bb.Build(best_order, false);
+    }
   }
 }
 
@@ -925,8 +961,8 @@ class PassOptimizerC310 : public PassOptimizer {
     }
     EliminateDiamondView(bb);
     AxpyFusion(bb);
-    CompactPeakLiveness(bb);
     VfFusion(bb);
+    CompactPeakLiveness(bb);
     ReorderLoad(bb);
     ReorderStore(bb);
     VectorDoubleBuffer(bb);
