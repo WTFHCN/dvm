@@ -790,7 +790,9 @@ class CodeGenHelper {
           if (op->flags_ & OBJ_FLAG_FREE_LHS) {
             free_xbuf_.Push(op->lhs_->xbuf_, op);
           }
-          code_ptr += op->Emit(kernel_);
+          if (op->CheckFlag(OBJ_FLAG_STC_ALLOC)) {
+            code_ptr += op->Emit(kernel_);
+          }
           break;
         }
         default:
