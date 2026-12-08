@@ -2388,10 +2388,13 @@ TILE_LOOP:
     uint64_t back_wait_mask = IsBeginTile(tile) ? 0 : (1ul << V_HEAD_BACK_WAIT_OFFSET);
     uint64_t back_set_mask = IsEndTile(tile) ? 0 : (1ul << V_HEAD_BACK_SET_OFFSET);
     bcodeptr_t pc = reinterpret_cast<bcodeptr_t >(VA_BCODE_BASE_UB);
-    for (uint64_t head = *pc; head != 0; head = *pc) {
+    uint64_t next_head = *pc;
+    while (next_head != 0) {
+      const uint64_t head = next_head;
       bcodeptr_t op_pc = pc;
       if (head & (0x1ul << V_HEAD_SIMD_FLAG_OFFSET)) {
         pc += (head >> V_HEAD_SIZE_OFFSET) & V_HEAD_SIZE_MASK;
+        next_head = *pc;
         if (head & (0x1ul << V_HEAD_BAR_FLAG_OFFSET)) {
           // pipe_barrier(PIPE_V);
         }
@@ -2414,6 +2417,7 @@ TILE_LOOP:
         }
       } else {
         pc += (head >> V_M_HEAD_SIZE_OFFSET) & V_M_HEAD_SIZE_MASK;
+        next_head = *pc;
         ((OpFunc)(GetFunc(head >> V_HEAD_ID_OFFSET, main_addr)))(op_pc, head, tile);
       }
     }
