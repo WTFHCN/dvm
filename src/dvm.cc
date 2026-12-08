@@ -630,7 +630,9 @@ NDObject *DivScalar(Kernel *kernel, T val, NDObject *input) {
   if constexpr (op_type == kDiv && rhs_val && !std::is_integral<T>::value && !std::is_same<T, ScalarRef *>::value) {
     return kernel->Binary<BinaryType::kMul>(input, 1.0f / static_cast<float>(val));
   } else {
-    const auto scalar_op = rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type];
+    const auto scalar_op = op_type == kDiv && rhs_val && std::is_integral<T>::value
+                               ? kHpDivs
+                               : (rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type]);
     NDObject *obj;
     if constexpr (std::is_same<T, ScalarRef *>::value) {
       obj = new DivScalarRefOp(scalar_op, input, val);
