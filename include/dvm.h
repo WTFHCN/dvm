@@ -194,6 +194,7 @@ struct DVM_API ScalarRef {
     i64 = val;
     return *this;
   }
+  bool isFloat() const { return type == kFloat32 || type == kFloat16 || type == kBFloat16; }
   DataType type;
   union {
     float f32;
