@@ -738,7 +738,9 @@ void Conv2DOp::NormalizeCube() {
 }
 
 void Conv2DOp::CodeGen(vCubeOp *op, CubeTuner *) {
-#ifdef DVM_C310_CONV2D
+#ifdef DVM_ARCH_GPU
+  DvmException("Conv2D requires a static C310 Mix kernel");
+#else
   *op = {};
   auto &tiling = *reinterpret_cast<vConv2DTiling *>(op + 1);
   tiling.key = 0;
@@ -759,8 +761,6 @@ void Conv2DOp::CodeGen(vCubeOp *op, CubeTuner *) {
   op->flags = V_CUBE_FLAG_CONV2D;
   op->gm_a = static_cast<NDAccess *>(lhs_)->addr_.data;
   op->gm_b = static_cast<NDAccess *>(rhs_)->addr_.data;
-#else
-  DvmException("Conv2D requires the CANN Conv2DV2 template");
 #endif
 }
 

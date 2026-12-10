@@ -639,10 +639,8 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
   }
 }
 
-#ifdef DVM_C310_CONV2D
 extern "C" __aicore__ void dvm_conv2d_c310(uint64_t x, uint64_t weight, __gm__ const vConv2DTiling *tiling, uint64_t ub,
                                           uint64_t rows, uint64_t channels);
-#endif
 
 extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t entry) {
   __gm__ uint64_t * body_addr = (__gm__ uint64_t*)(get_para_base()) + 2;
@@ -673,14 +671,12 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
       // TODO: Overlap computation with communication.
     }
     if (blockidx < tile_num) {
-#ifdef DVM_C310_CONV2D
       if (flags & V_CUBE_FLAG_CONV2D) {
         auto tiling = reinterpret_cast<__gm__ const vConv2DTiling *>(op + 1);
         dvm_conv2d_c310(op->gm_a, op->gm_b, tiling, op->ub_c, op->m0, op->n0);
         pipe_barrier(PIPE_ALL);
         return;
       }
-#endif
       switch (flags >> V_CUBE_FLAG_DTYPE_OFFSET) {
         case vCubeOp::FP16:
           CutMKN<half>(op, blockidx, blocknum, tile_num);

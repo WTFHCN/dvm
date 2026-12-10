@@ -38,19 +38,6 @@ pytestmark = [
 ]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def require_conv2d_build():
-    k = Tester("mix")
-    x = k.load([1, 6, 6, 16], "float16")
-    weight = k.load([3, 3, 16, 16], "float16")
-    try:
-        k.conv2d(x, weight)
-    except RuntimeError as exc:
-        if "requires DVM built with" in str(exc):
-            pytest.skip(str(exc))
-        raise
-
-
 def reference(x, weight, residual, pad):
     padded = np.pad(x, ((0, 0), (pad, pad), (pad, pad), (0, 0))).astype(np.float32)
     _, ho, wo, _ = residual.shape

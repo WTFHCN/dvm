@@ -148,8 +148,9 @@ print(z)
 More examples cover [batch normalization](examples/02_batchnorm.py), [attention](examples/03_attention.py),
 and [matrix multiplication with post-fusion](examples/04_matmul_post_fusion.py).
 
-On Ascend950 (C310) with the CANN 9.2 Conv2DV2 operator package, a static Mix kernel can fuse a 3×3 FP16
-convolution with a residual add and ReLU. The example uses contiguous NHWC activations and HWCN weights.
+The Ascend build uses Conv2DV2 from the installed CANN operator package. On Ascend950 (C310), a static Mix kernel
+can fuse a 3×3 FP16 convolution with a residual add and ReLU. The example was verified with CANN 9.2 using
+contiguous NHWC activations and HWCN weights.
 The first version supports unit stride, dilation and groups, symmetric padding of 0 or 1, and Conv2DV2
 tilings that produce one output tile per Cube core (keys 256 and 448). [Runnable Conv2D example](examples/05_conv2d_post_fusion.py)
 
