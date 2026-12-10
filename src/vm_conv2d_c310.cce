@@ -32,8 +32,8 @@ using Config = Conv2DV1Param<0, 0, 0, L0PingPong, static_cast<int8_t>(conv::Conv
 template <int8_t L0PingPong>
 class MixConv : public Conv2dBase<Fmap, Weight, Output, Bias, Scale, Config<L0PingPong>> {
  public:
-  __aicore__ inline void Run(uint64_t x, uint64_t weight, const Conv2DTilingData &tiling, uint64_t ub,
-                             uint64_t rows, uint64_t channels) {
+  __aicore__ inline void Run(uint64_t x, uint64_t weight, const Conv2DTilingData &tiling, uint64_t ub_addr,
+                             uint64_t rows_per_aiv, uint64_t channels) {
     this->Conv2dKernelInit(reinterpret_cast<GM_ADDR>(x), reinterpret_cast<GM_ADDR>(weight), nullptr, nullptr,
                            nullptr, tiling);
     auto &convOp = this->conv;
@@ -43,34 +43,32 @@ class MixConv : public Conv2dBase<Fmap, Weight, Output, Bias, Scale, Config<L0Pi
     convOp.SetFmap(this->fmapGm);
     convOp.ConvPreProcess();
     while (convOp.Iterate()) {
-      StoreTile(ub, rows, channels);
+      StoreTile(ub_addr, rows_per_aiv, channels);
     }
     convOp.ConvPostProcess();
     convOp.End();
   }
 
  private:
-  __aicore__ inline void StoreTile(uint64_t ub, uint64_t rows, uint64_t channels) {
-    uint64_t first = (ub >> 16) & 0xffff;
-    uint64_t tiles = first + (ub & 0xffff);
-    uint64_t split = ((rows + tiles - 1) / tiles) * first;
-    LocalTensor<half> dst(TPosition::VECCALC, ub >> 32, rows * channels);
+  __aicore__ inline void StoreTile(uint64_t ub_addr, uint64_t rows_per_aiv, uint64_t channels) {
+    LocalTensor<half> dst(TPosition::VECCALC, ub_addr, rows_per_aiv * channels);
     // Both AIVs execute VisitMix, including an AIV with an empty tail.
     for (unsigned sub = 0; sub < 2; ++sub) {
       wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_ID + V_INTRA_BLOCK_AIV_OFFSET * sub);
-      uint64_t start = sub * split;
+      const uint64_t start = sub * rows_per_aiv;
       if (start < this->singleCoreM) {
-        auto remaining = this->singleCoreM - start;
+        const auto remaining = this->singleCoreM - start;
         FixpipeParamsArch3510<CO2Layout::ROW_MAJOR> params;
-        params.mSize = remaining < split ? remaining : split;
-        params.nSize = (this->singleCoreN + 15) / 16 * 16;
-        params.srcStride = (this->singleCoreM + 15) / 16 * 16;
+        params.mSize = remaining < rows_per_aiv ? remaining : rows_per_aiv;
+        params.nSize = conv::AlignB(this->singleCoreN, conv::BLOCK_L0_N);
+        params.srcStride = conv::AlignB(this->singleCoreM, conv::BLOCK_L0_M);
         params.dstStride = channels;
         params.params.ndNum = 1;
         params.quantPre = QuantMode_t::F322F16;
         params.subBlockId = sub;
-        params.unitFlag = (sub == 0 && remaining > split) ? conv::UNIT_FLAG_ENABLE_ONLY : conv::UNIT_FLAG_ENABLE_WITH_FLIP;
-        AscendC::Fixpipe<half, float, conv::CFG_ROW_MAJOR_UB>(dst, this->conv.ctx.cl0[start * 16], params);
+        // Flip the L0C buffer after the last nonempty transfer.
+        params.unitFlag = remaining > rows_per_aiv ? conv::UNIT_FLAG_ENABLE_ONLY : conv::UNIT_FLAG_ENABLE_WITH_FLIP;
+        AscendC::Fixpipe<half, float, conv::CFG_ROW_MAJOR_UB>(dst, this->conv.ctx.cl0[start * conv::BLOCK_L0_N], params);
       }
       set_intra_block(PIPE_FIX, V_INTRA_UB_MIX_FORWARD_ID + V_INTRA_BLOCK_AIV_OFFSET * sub);
     }
@@ -78,16 +76,17 @@ class MixConv : public Conv2dBase<Fmap, Weight, Output, Bias, Scale, Config<L0Pi
 };
 
 extern "C" __aicore__ void dvm_conv2d_c310(uint64_t x, uint64_t weight, __gm__ const vConv2DTiling *encoded,
-                                          uint64_t ub, uint64_t rows, uint64_t channels) {
+                                          uint64_t ub_addr, uint64_t rows_per_aiv, uint64_t channels) {
   Conv2DTilingData tiling;
+  static_assert(sizeof(tiling) == sizeof(encoded->data));
   auto words = reinterpret_cast<uint32_t *>(&tiling);
   auto raw = reinterpret_cast<__gm__ const uint32_t *>(encoded->data);
   for (unsigned i = 0; i < sizeof(tiling) / sizeof(uint32_t); ++i) words[i] = raw[i];
   if (encoded->key == vConv2DTiling::M_MODE) {
     MixConv<0> conv;
-    conv.Run(x, weight, tiling, ub, rows, channels);
+    conv.Run(x, weight, tiling, ub_addr, rows_per_aiv, channels);
   } else {
     MixConv<3> conv;
-    conv.Run(x, weight, tiling, ub, rows, channels);
+    conv.Run(x, weight, tiling, ub_addr, rows_per_aiv, channels);
   }
 }

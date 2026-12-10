@@ -147,9 +147,10 @@ class Conv2DOp : public CubeOp {
   void CodeGen(vCubeOp *code, CubeTuner *tuner) override;
   NDObject *Clone(CloneHelper &h) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
-  static void ShapeProp(NDObject *op, int64_t &sym_dim_next);
+  static void ShapeProp(NDObject *op, int64_t &) { static_cast<Conv2DOp *>(op)->InferShape(); }
 
  private:
+  void InferShape();
   int64_t padding_;
 };
 

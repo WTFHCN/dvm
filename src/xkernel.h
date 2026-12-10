@@ -133,6 +133,9 @@ class MixKernel : public MixKernelBase {
   uint64_t StageCodeGen(const CubeOp::Tactics &tactics);
   StagesKernel *stage_kernel_{nullptr};
   std::vector<NDObject *> mng_;
+
+ private:
+  void CheckConv2DEpilogue() const;
 };
 
 class DynMixKernel : public MixKernel {

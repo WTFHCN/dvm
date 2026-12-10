@@ -12,13 +12,14 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
-
  */
 #include "conv2d_tiling.h"
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <string>
+#include <vector>
 #include "acl/acl.h"
 #include "base/context_builder/op_tiling_context_builder.h"
 #include "base/context_builder/op_tiling_parse_context_builder.h"
@@ -44,10 +45,51 @@ struct ConvRegistry {
   gert::OpImplSpaceRegistryV2 registry;
   bool ready{false};
 };
+
+gert::Tensor Fp16Tensor(std::initializer_list<int64_t> shape, ge::Format format) {
+  return {{shape, shape}, {format, format, {}}, ge::DT_FLOAT16};
+}
+
+const char *SetMixGrid(const Conv2DTilingData &t, const int64_t *input, const int64_t *output, uint32_t blocks,
+                       vCubeOp &cube) {
+  if (t.hin != static_cast<uint64_t>(input[1]) || t.win != static_cast<uint64_t>(input[2]) ||
+      t.hout != static_cast<uint64_t>(output[1]) || t.wout != static_cast<uint64_t>(output[2]) || t.batch != input[0] ||
+      t.cin != input[3] || t.cout != output[3]) {
+    return "Conv2DV2 tiling extents differ from the Mix tensor shapes";
+  }
+  if (!t.hoDim || !t.nDim) return "Conv2DV2 returned an empty Cube grid";
+
+  // Conv2DV2 partitions aligned spatial positions and output channels across the Cube cores.
+  constexpr uint64_t block = 16;
+  const uint64_t rows = output[1] * output[2];
+  const uint64_t channels = output[3];
+  const auto row_stride = CeilDiv<uint64_t>(RoundUp(rows, block), t.hoDim);
+  const auto channel_stride = RoundUp(CeilDiv<uint64_t>(RoundUp(channels, block), t.nDim), block);
+  const auto tile_rows = t.singleCoreHo;
+  const auto tile_channels = t.singleCoreCo;
+  if ((t.hoDim > 1 && row_stride != tile_rows) || (t.nDim > 1 && channel_stride != tile_channels)) {
+    return "Conv2DV2 core start positions differ from the Mix tile grid";
+  }
+
+  const bool fits_l0_l1 =
+    tile_rows <= t.hoL0 && tile_rows <= t.hoL1 && tile_channels <= t.nL0 && tile_channels <= t.nBL1;
+  const bool grid_matches_blocks = t.singleCoreBatch == 1 && t.batchDim == output[0] && t.woDim == 1 &&
+                                   t.groupDim == 1 && uint64_t(t.batchDim) * t.nDim * t.hoDim == blocks;
+  if (!fits_l0_l1 || !grid_matches_blocks || !tile_rows || !tile_channels || tile_rows > UINT16_MAX ||
+      tile_channels > UINT16_MAX || tile_channels % block || CeilDiv<uint64_t>(rows, tile_rows) != t.hoDim ||
+      CeilDiv<uint64_t>(channels, tile_channels) != t.nDim) {
+    return "Conv2D Mix requires one complete output tile per Cube core";
+  }
+  cube.group_num = blocks;
+  cube.m0 = tile_rows;
+  cube.n0 = tile_channels;
+  cube.m_loop = t.hoDim;
+  cube.n_loop = t.nDim;
+  return nullptr;
+}
 }  // namespace
 
-const char *GetConv2DTiling(const int64_t *x, const int64_t *y, int64_t pad, vConv2DTiling *tiling,
-                            Conv2DGrid *grid) {
+const char *GetConv2DTiling(const int64_t *x, const int64_t *y, int64_t pad, vCubeOp &cube, vConv2DTiling &encoded) {
   static ConvRegistry registry;
   if (!registry.ready) return "unable to load the CANN OPP NN host registry for Conv2DV2";
   const auto *impl = registry.registry.GetOpImpl("Conv2DV2");
@@ -61,66 +103,58 @@ const char *GetConv2DTiling(const int64_t *x, const int64_t *y, int64_t pad, vCo
     return "unable to read the current device platform for Conv2DV2";
   info.SetCoreNumByCoreType("AiCore");
   std::unique_ptr<void, decltype(impl->compile_info_deleter)> compiled(impl->compile_info_creator(),
-                                                                      impl->compile_info_deleter);
+                                                                       impl->compile_info_deleter);
   gert::OpTilingParseContextBuilder parse_builder;
-  parse_builder.OpType("Conv2DV2").OpName("dvm_conv2d").IOInstanceNum({1, 1, 0, 0}, {1})
-      .CompiledJson("{}").CompiledInfo(compiled.get()).PlatformInfo(&info)
-      .InputTensorDesc(0, ge::DT_FLOAT16, ge::FORMAT_NHWC, ge::FORMAT_NHWC)
-      .InputTensorDesc(1, ge::DT_FLOAT16, ge::FORMAT_HWCN, ge::FORMAT_HWCN)
-      .OutputTensorDesc(0, ge::DT_FLOAT16, ge::FORMAT_NHWC, ge::FORMAT_NHWC);
+  parse_builder.OpType("Conv2DV2")
+    .OpName("dvm_conv2d")
+    .IOInstanceNum({1, 1, 0, 0}, {1})
+    .CompiledJson("{}")
+    .CompiledInfo(compiled.get())
+    .PlatformInfo(&info)
+    .InputTensorDesc(0, ge::DT_FLOAT16, ge::FORMAT_NHWC, ge::FORMAT_NHWC)
+    .InputTensorDesc(1, ge::DT_FLOAT16, ge::FORMAT_HWCN, ge::FORMAT_HWCN)
+    .OutputTensorDesc(0, ge::DT_FLOAT16, ge::FORMAT_NHWC, ge::FORMAT_NHWC);
   auto parse = parse_builder.Build();
-  if (!compiled || !parse.GetContext() || impl->tiling_parse(reinterpret_cast<gert::KernelContext *>(parse.GetContext())))
+  if (!compiled || !parse.GetContext() ||
+      impl->tiling_parse(reinterpret_cast<gert::KernelContext *>(parse.GetContext())))
     return "Conv2DV2 rejected the compile information";
-  std::initializer_list<int64_t> xs{x[0], x[1], x[2], x[3]}, ws{3, 3, x[3], y[3]}, ys{y[0], y[1], y[2], y[3]};
-  gert::Tensor input({xs, xs}, {ge::FORMAT_NHWC, ge::FORMAT_NHWC, {}}, ge::DT_FLOAT16);
-  gert::Tensor weight({ws, ws}, {ge::FORMAT_HWCN, ge::FORMAT_HWCN, {}}, ge::DT_FLOAT16);
-  gert::Tensor output({ys, ys}, {ge::FORMAT_NHWC, ge::FORMAT_NHWC, {}}, ge::DT_FLOAT16);
+  auto input = Fp16Tensor({x[0], x[1], x[2], x[3]}, ge::FORMAT_NHWC);
+  auto weight = Fp16Tensor({3, 3, x[3], y[3]}, ge::FORMAT_HWCN);
+  auto output = Fp16Tensor({y[0], y[1], y[2], y[3]}, ge::FORMAT_NHWC);
+  const std::vector<int64_t> unit_steps(4, 1);
   auto workspace = gert::ContinuousVector::Create<size_t>(4);
   gert::OpTilingContextBuilder builder;
-  builder.OpType("Conv2DV2").OpName("dvm_conv2d").IOInstanceNum({1, 1, 0, 0}, {1})
-      .InputTensors({&input, &weight}).OutputTensors({&output})
-      .AppendAttr(std::vector<int64_t>{1, 1, 1, 1}).AppendAttr(std::vector<int64_t>(4, pad))
-      .AppendAttr(std::vector<int64_t>{1, 1, 1, 1}).AppendAttr(int64_t{1}).AppendAttr(ge::AscendString("NHWC"))
-      .AppendAttr(int64_t{0}).AppendAttr(ge::AscendString("SPECIFIC")).AppendAttr(false)
-      .PlatformInfo(&info).CompileInfo(compiled.get()).TilingDataSize(sizeof(Conv2DTilingData))
-      .Workspace(reinterpret_cast<gert::ContinuousVector *>(workspace.get()));
+  builder.OpType("Conv2DV2")
+    .OpName("dvm_conv2d")
+    .IOInstanceNum({1, 1, 0, 0}, {1})
+    .InputTensors({&input, &weight})
+    .OutputTensors({&output})
+    .AppendAttr(unit_steps)                    // strides
+    .AppendAttr(std::vector<int64_t>(4, pad))  // pads
+    .AppendAttr(unit_steps)                    // dilations
+    .AppendAttr(int64_t{1})                    // groups
+    .AppendAttr(ge::AscendString("NHWC"))      // data_format
+    .AppendAttr(int64_t{0})                    // offset_x
+    .AppendAttr(ge::AscendString("SPECIFIC"))  // pad_mode
+    .AppendAttr(false)                         // enable_hf32
+    .PlatformInfo(&info)
+    .CompileInfo(compiled.get())
+    .TilingDataSize(sizeof(Conv2DTilingData))
+    .Workspace(reinterpret_cast<gert::ContinuousVector *>(workspace.get()));
   auto holder = builder.Build();
   auto ctx = holder.GetContext();
   if (!ctx || impl->tiling(ctx)) return "Conv2DV2 host tiling failed";
-  auto raw = ctx->GetRawTilingData();
-  static_assert(sizeof(Conv2DTilingData) == sizeof(tiling->data));
+  const auto *raw = ctx->GetRawTilingData();
+  static_assert(sizeof(Conv2DTilingData) == sizeof(encoded.data));
   if (!raw || raw->GetDataSize() != sizeof(Conv2DTilingData)) return "incompatible Conv2DV2 tiling layout";
-  tiling->key = ctx->GetTilingKey();
-  if (tiling->key != vConv2DTiling::M_MODE && tiling->key != vConv2DTiling::M_MODE_L0_PINGPONG) {
+  encoded.key = ctx->GetTilingKey();
+  if (encoded.key != vConv2DTiling::M_MODE && encoded.key != vConv2DTiling::M_MODE_L0_PINGPONG) {
     return "unsupported CANN Conv2DV2 tiling key";
   }
-  Conv2DTilingData t;
-  std::memcpy(&t, raw->GetData(), sizeof(t));
-  auto blocks = ctx->GetSimdNumBlocks();
-  auto m = static_cast<uint64_t>(y[1] * y[2]);
-  if (t.hin != static_cast<uint64_t>(x[1]) || t.win != static_cast<uint64_t>(x[2]) ||
-      t.hout != static_cast<uint64_t>(y[1]) || t.wout != static_cast<uint64_t>(y[2]) ||
-      t.batch != x[0] || t.cin != x[3] || t.cout != y[3]) {
-    return "Conv2DV2 tiling extents differ from the Mix tensor shapes";
-  }
-  if (!t.hoDim || !t.nDim) return "Conv2DV2 returned an empty Cube grid";
-  // Conv2dBase indexes flattened output positions before channel groups in NHWC M-mode.
-  // Match its per-core start positions before enabling the two-AIV handshake.
-  auto ceil_div = [](uint64_t n, uint64_t d) { return (n + d - 1) / d; };
-  uint64_t rows = ceil_div(ceil_div(m, 16) * 16, t.hoDim);
-  uint64_t channels = ceil_div(ceil_div(ceil_div(y[3], 16) * 16, t.nDim), 16) * 16;
-  if ((t.hoDim > 1 && rows != t.singleCoreHo) || (t.nDim > 1 && channels != t.singleCoreCo)) {
-    return "Conv2DV2 core start positions differ from the Mix tile grid";
-  }
-  if (!t.singleCoreHo || !t.singleCoreCo || t.singleCoreHo > UINT16_MAX || t.singleCoreCo > UINT16_MAX ||
-      t.singleCoreCo % 16 || t.batchDim != y[0] || t.woDim != 1 || t.groupDim != 1 ||
-      t.singleCoreBatch != 1 || (m + t.singleCoreHo - 1) / t.singleCoreHo != t.hoDim ||
-      (y[3] + t.singleCoreCo - 1) / t.singleCoreCo != t.nDim ||
-      t.hoL0 < t.singleCoreHo || t.nL0 < t.singleCoreCo || t.hoL1 < t.singleCoreHo || t.nBL1 < t.singleCoreCo ||
-      uint64_t(t.batchDim) * t.nDim * t.hoDim != blocks)
-    return "Conv2D Mix requires one complete output tile per Cube core";
-  *grid = {blocks, static_cast<uint32_t>(t.singleCoreHo), t.singleCoreCo, t.hoDim, t.nDim};
-  std::memcpy(tiling->data, &t, sizeof(t));
+  Conv2DTilingData native;
+  std::memcpy(&native, raw->GetData(), sizeof(native));
+  if (auto error = SetMixGrid(native, x, y, ctx->GetSimdNumBlocks(), cube)) return error;
+  std::memcpy(encoded.data, &native, sizeof(native));
   return nullptr;
 }
 }  // namespace dvm

@@ -852,26 +852,36 @@ MixKernel::~MixKernel() {
   }
 }
 
+void MixKernel::CheckConv2DEpilogue() const {
+  EXCEPTION_IF(!post_fusion_ || !sload_ || !cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO),
+               "Conv2D requires a fused pointwise consumer and a final Vector store");
+  const auto &output = *cube_op_->shape_ref_;
+  bool has_store = false;
+  for (auto op : post_fusion_->build_ops_) {
+    switch (op->obj_id_) {
+      case kLoad:
+        EXCEPTION_IF(op->shape_ref_->size != output.size ||
+                     !std::equal(output.data, output.data + output.size, op->shape_ref_->data),
+                     "Conv2D epilogue tensor loads must match the output shape");
+        break;
+      case kStore:
+        has_store = true;
+        break;
+      case kUnary:
+      case kBinary:
+      case kBinaryS:
+      case kCast:
+        break;
+      default:
+        DvmException("Conv2D supports contiguous pointwise epilogues");
+    }
+  }
+  EXCEPTION_IF(!has_store, "Conv2D requires a final Vector store");
+}
+
 uint64_t MixKernel::CodeGen() {
   CubeKernel::NormalizeCube();
-  if (cube_op_->obj_id_ == kConv2DOp) {
-    EXCEPTION_IF(!post_fusion_ || !sload_ || !cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO),
-                 "Conv2D requires a fused pointwise consumer and a final Vector store");
-    bool has_store = false;
-    for (auto op : post_fusion_->build_ops_) {
-      auto id = op->obj_id_;
-      EXCEPTION_IF(id != kLoad && id != kStore && id != kUnary && id != kBinary && id != kBinaryS && id != kCast,
-                   "Conv2D supports contiguous pointwise epilogues");
-      has_store |= id == kStore;
-      if (id == kLoad) {
-        auto &shape = *cube_op_->shape_ref_;
-        EXCEPTION_IF(op->shape_ref_->size != shape.size ||
-                     !std::equal(shape.data, shape.data + shape.size, op->shape_ref_->data),
-                     "Conv2D epilogue tensor loads must match the output shape");
-      }
-    }
-    EXCEPTION_IF(!has_store, "Conv2D requires a final Vector store");
-  }
+  if (cube_op_->obj_id_ == kConv2DOp) CheckConv2DEpilogue();
   CubeOp::Tactics tactics;
   cube_op_->InferTactics(tactics);
   uint64_t workspace_size = 0;

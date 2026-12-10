@@ -62,12 +62,11 @@ def test_conv2d_residual_relu(batch, h, w, ci, co, pad, key):
     kernel = Tester("mix")
     conv = kernel.conv2d(kernel.load(x), kernel.load(weight), padding=pad)
     out = kernel.maximum(kernel.add(conv, kernel.load(residual)), 0.0)
-    store = kernel.store_expect(out, expected)
-    kernel.codegen()
+    store = kernel.store(out)
+    kernel.run()
     das = kernel.das()
     assert f"Conv2D.NHWC.HWCN key={key}" in das
     assert 'cc_ub_set=1' in das
-    kernel.run()
     np.testing.assert_array_equal(kernel.output(store), expected)
 
 
@@ -80,7 +79,7 @@ def test_conv2d_rounds_before_residual():
     weight[1, 1, :2, :] = 1
     residual = -np.ones((1, 4, 4, 16), dtype=np.float16)
     conv = kernel.conv2d(kernel.load(x), kernel.load(weight))
-    store = kernel.store_expect(kernel.add(conv, kernel.load(residual)), np.zeros_like(residual))
+    store = kernel.store(kernel.add(conv, kernel.load(residual)))
     kernel.run()
     # 1 + 2^-11 rounds to 1 in FP16 before the residual subtraction.
     np.testing.assert_array_equal(kernel.output(store), np.zeros_like(residual))
@@ -88,8 +87,8 @@ def test_conv2d_rounds_before_residual():
 
 def test_conv2d_rejects_unfused_store():
     kernel = Tester("mix")
-    x = kernel.load(np.zeros((1, 6, 6, 16), dtype=np.float16))
-    weight = kernel.load(np.zeros((3, 3, 16, 16), dtype=np.float16))
+    x = kernel.load([1, 6, 6, 16], "float16")
+    weight = kernel.load([3, 3, 16, 16], "float16")
     kernel.store(kernel.conv2d(x, weight))
     with pytest.raises(RuntimeError, match="fused pointwise consumer"):
         kernel.codegen()
@@ -97,8 +96,8 @@ def test_conv2d_rejects_unfused_store():
 
 def test_conv2d_rejects_unsupported_key():
     kernel = Tester("mix")
-    x = kernel.load(np.ones((1, 8, 8, 1), dtype=np.float16))
-    weight = kernel.load(np.ones((3, 3, 1, 1), dtype=np.float16))
+    x = kernel.load([1, 8, 8, 1], "float16")
+    weight = kernel.load([3, 3, 1, 1], "float16")
     kernel.store(kernel.maximum(kernel.conv2d(x, weight, padding=1), 0.0))
     with pytest.raises(RuntimeError, match="unsupported CANN Conv2DV2 tiling key"):
         kernel.codegen()
@@ -115,10 +114,10 @@ def test_conv2d_rejects_multiple_output_tiles_per_core():
 
 def test_conv2d_rejects_broadcast_residual():
     kernel = Tester("mix")
-    x = kernel.load(np.zeros((1, 6, 6, 16), dtype=np.float16))
-    weight = kernel.load(np.zeros((3, 3, 16, 16), dtype=np.float16))
+    x = kernel.load([1, 6, 6, 16], "float16")
+    weight = kernel.load([3, 3, 16, 16], "float16")
     conv = kernel.conv2d(x, weight)
-    bias = kernel.load(np.zeros((1, 1, 1, 16), dtype=np.float16))
+    bias = kernel.load([1, 1, 1, 16], "float16")
     kernel.store(kernel.add(conv, bias))
     with pytest.raises(RuntimeError, match="match the output shape"):
         kernel.codegen()

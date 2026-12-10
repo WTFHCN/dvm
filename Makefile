@@ -177,9 +177,9 @@ vm_aic_c220.o: vm_aic.cce isa.h vm_aic.h
 
 COMPILE_AIV_C310 = ccec -c -O2 $(CCE_FLGAS_C310) $(ASCENDC_FLAGS) --cce-aicore-arch=dav-c310-vec
 vm_aiv_c310.o: vm_aiv_c310.cce isa.h vm_aiv.h vm_aic_c310.o vm_conv2d_c310.o
-	$(COMPILE_AIV_C310) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET) $< -o $@
+	$(COMPILE_AIV_C310) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET) $< -o build/conv2d/layout-aiv.o
 	# Device linking groups the added Cube text ahead of the Vector entry. Resolve its actual address.
-	ld.lld -Ttext=0 vm_aic_c310.o $@ vm_conv2d_c310.o -static -o build/conv2d/layout.elf
+	ld.lld -Ttext=0 vm_aic_c310.o build/conv2d/layout-aiv.o vm_conv2d_c310.o -static -o build/conv2d/layout.elf
 	$(COMPILE_AIV_C310) -D VMAIN_OFFSET=0x$$(llvm-objdump -t build/conv2d/layout.elf | awk '$$NF == "dvm_mix_aiv" {print $$1}') $< -o $@
 
 vm_aic_c310.o: vm_aic_c310.cce isa.h isa_mix.h vm_aic.h .dvm-build-config
@@ -191,13 +191,12 @@ $(CONV_HEADER): scripts/conv2d_tiling_header.py $(ASCEND_OPP_PATH)/version.info
 	$(PYTHON) $< $@
 
 # The CANN registry and context builder use the old libstdc++ string ABI.
-conv2d_tiling.o: src/conv2d_tiling.cc src/conv2d_tiling.h src/isa_mix.h $(CONV_HEADER)
+conv2d_tiling.o: src/conv2d_tiling.cc src/conv2d_tiling.h src/isa.h src/isa_mix.h $(CONV_HEADER)
 	$(CXX) -c $(CFLAGS) -Wno-deprecated-declarations -D_GLIBCXX_USE_CXX11_ABI=0 -Ibuild/conv2d $< -o $@
 
-vm_conv2d_c310.o: src/vm_conv2d_c310.cce src/isa_mix.h $(CONV_HEADER) src/kernel_tiling/kernel_tiling.h \
-                  $(CONV_OPP)/conv2d_v2/arch35/conv2d_v2.h
+vm_conv2d_c310.o: src/vm_conv2d_c310.cce src/isa_mix.h $(CONV_HEADER) $(CONV_OPP)/conv2d_v2/arch35/conv2d_v2.h
 	ccec -c -O2 $(CCE_FLGAS_C310) $(ASCENDC_FLAGS) -I$(ASCEND_HOME_PATH)/asc/include/adv_api \
-	  -Ibuild/conv2d -Isrc -I$(CONV_OPP)/conv2d_v2 -I$(CONV_OPP)/inc -DASC_DEVKIT_VERSION_NUM=90200000 \
+	  -Ibuild/conv2d -I$(CONV_OPP)/conv2d_v2 -I$(CONV_OPP)/inc -I$(ASCEND_HOME_PATH)/include -DASC_DEVKIT_VERSION_NUM=90200000 \
 	  --cce-aicore-arch=dav-c310-cube $< -o $@
 
 prebuild: g_vkernel_c220_bin g_vkernel_c310_bin

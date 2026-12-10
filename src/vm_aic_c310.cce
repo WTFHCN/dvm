@@ -604,9 +604,8 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
       mat.StoreC((__gm__ float *)mat.gm_c + mat.GmOffset(cidx, midx, nidx), l0c, unit_flag, GetQuantMode<float>(),
                  m_actual, n_actual, mat.n_real, src_stride);
     } else if (mat.flags & V_CUBE_FLAG_STORE_UB) {
-      uint64_t subtile0, subtile1, dst;
-      vCubeOp::UbInfoDecode(mat.ub_c, dst, subtile0, subtile1);
-      uint64_t split_m = CeilDiv(mat.m0, subtile0 + subtile1) * subtile0;
+      uint64_t dst, split_m;
+      vCubeOp::UbInfoDecode(mat.ub_c, mat.m0, dst, split_m);
       uint64_t n_size = RoundUp(n_actual, BLOCK_SIZE);
       for (uint64_t i = 0; i < 2; i++) {
         wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_ID + i * V_INTRA_BLOCK_AIV_OFFSET);
@@ -639,8 +638,8 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
   }
 }
 
-extern "C" __aicore__ void dvm_conv2d_c310(uint64_t x, uint64_t weight, __gm__ const vConv2DTiling *tiling, uint64_t ub,
-                                          uint64_t rows, uint64_t channels);
+extern "C" __aicore__ void dvm_conv2d_c310(uint64_t x, uint64_t weight, __gm__ const vConv2DTiling *tiling,
+                                          uint64_t ub_addr, uint64_t rows_per_aiv, uint64_t channels);
 
 extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t entry) {
   __gm__ uint64_t * body_addr = (__gm__ uint64_t*)(get_para_base()) + 2;
@@ -673,18 +672,19 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
     if (blockidx < tile_num) {
       if (flags & V_CUBE_FLAG_CONV2D) {
         auto tiling = reinterpret_cast<__gm__ const vConv2DTiling *>(op + 1);
-        dvm_conv2d_c310(op->gm_a, op->gm_b, tiling, op->ub_c, op->m0, op->n0);
-        pipe_barrier(PIPE_ALL);
-        return;
-      }
-      switch (flags >> V_CUBE_FLAG_DTYPE_OFFSET) {
-        case vCubeOp::FP16:
-          CutMKN<half>(op, blockidx, blocknum, tile_num);
-          break;
-        case vCubeOp::BF16:
-          CutMKN<bfloat16_t>(op, blockidx, blocknum, tile_num);
-          break;
-        default: break;
+        uint64_t ub_addr, rows_per_aiv;
+        vCubeOp::UbInfoDecode(op->ub_c, op->m0, ub_addr, rows_per_aiv);
+        dvm_conv2d_c310(op->gm_a, op->gm_b, tiling, ub_addr, rows_per_aiv, op->n0);
+      } else {
+        switch (flags >> V_CUBE_FLAG_DTYPE_OFFSET) {
+          case vCubeOp::FP16:
+            CutMKN<half>(op, blockidx, blocknum, tile_num);
+            break;
+          case vCubeOp::BF16:
+            CutMKN<bfloat16_t>(op, blockidx, blocknum, tile_num);
+            break;
+          default: break;
+        }
       }
     }
   }

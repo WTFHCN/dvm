@@ -12,17 +12,12 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
-
  */
 #pragma once
-#include "isa_mix.h"
+#include "isa.h"
 
 namespace dvm {
-struct Conv2DGrid {
-  uint32_t blocks, rows, channels, row_groups, channel_groups;
-};
-
 // POD boundary with CANN's host registry, which uses the old libstdc++ ABI.
-const char *GetConv2DTiling(const int64_t *x, const int64_t *y, int64_t padding, vConv2DTiling *tiling,
-                            Conv2DGrid *grid);
+const char *GetConv2DTiling(const int64_t *input, const int64_t *output, int64_t padding, vCubeOp &cube,
+                            vConv2DTiling &encoded);
 }  // namespace dvm
