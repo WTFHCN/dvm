@@ -75,6 +75,7 @@ enum ObjectType {
   kGmmOp,
   kBitcast,
   kFma,
+  kConv2DOp,
   kObjectBulk
 };
 
@@ -476,7 +477,7 @@ class DVM_EXPORT NDObject {
   bool IsLoad() const { return obj_id_ <= kLoad; }
   bool IsStore() const { return obj_id_ <= kStore && obj_id_ > kLoad; }
   bool IsComm() const { return obj_id_ > kStore && obj_id_ <= kAllReduce; }
-  bool IsCube() const { return obj_id_ == kCubeOp || obj_id_ == kGmmOp; }
+  bool IsCube() const { return obj_id_ == kCubeOp || obj_id_ == kGmmOp || obj_id_ == kConv2DOp; }
   // Comm op is considered a simd op, remember use !IsComm() to exclude comm op
   bool IsSimd() const { return obj_id_ > kStore; }
   bool IsViewOp() const { return obj_id_ == kSliceOp || obj_id_ == kSplitOp || obj_id_ == kConcat; }

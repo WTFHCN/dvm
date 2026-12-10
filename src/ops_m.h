@@ -57,7 +57,7 @@ class CubeOp : public NDObject {
   uint64_t Emit(VectorKernel &k) override { return 0; }
   NDObject *Clone(CloneHelper &h) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
-  void NormalizeCube();
+  virtual void NormalizeCube();
   virtual void InferTactics(Tactics &t) const;
   virtual void CodeGen(vCubeOp *code, CubeTuner *tuner);
   virtual void NormalizeOutput();
@@ -138,6 +138,19 @@ class CubeOp : public NDObject {
   size_t offset_a_{0};
   size_t offset_b_{0};
   ShapeWithRef shape_;
+};
+
+class Conv2DOp : public CubeOp {
+ public:
+  Conv2DOp(NDObject *x, NDObject *weight, int64_t padding);
+  void NormalizeCube() override;
+  void CodeGen(vCubeOp *code, CubeTuner *tuner) override;
+  NDObject *Clone(CloneHelper &h) override;
+  void Dump(bool verbose, std::ostringstream &oss) override;
+  static void ShapeProp(NDObject *op, int64_t &sym_dim_next);
+
+ private:
+  int64_t padding_;
 };
 
 class GmmOp : public CubeOp {

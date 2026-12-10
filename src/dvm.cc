@@ -1882,6 +1882,24 @@ NDObject *Kernel::ReduceScatter(NDObject *input, const Comm *comm) {
   return obj;
 }
 
+NDObject *Kernel::Conv2D(NDObject *x, NDObject *weight, int64_t padding) {
+#ifdef DVM_C310_CONV2D
+  EXCEPTION_IF(kernel_->KType() != kMix || kernel_->IsDynamic() || g_system.Arch() != kAiCore_C310,
+               "Conv2D requires a static C310 Mix kernel");
+  EXCEPTION_IF(!x || !weight || x->obj_id_ != kLoad || weight->obj_id_ != kLoad ||
+               x->CheckFlag(OBJ_FLAG_LOAD_NZ) || weight->CheckFlag(OBJ_FLAG_LOAD_NZ) ||
+               x->type_id_ != kFloat16 || weight->type_id_ != kFloat16,
+               "Conv2D requires contiguous FP16 NHWC and HWCN loads");
+  EXCEPTION_IF(padding < 0 || padding > 1, "Conv2D padding must be zero or one");
+  auto obj = new Conv2DOp(x, weight, padding);
+  kernel_->Append(obj);
+  return obj;
+#else
+  DvmException("Conv2D requires DVM built with the C310 CANN Conv2DV2 template");
+  return nullptr;
+#endif
+}
+
 NDObject *Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias) {
   CubeOp *obj = new CubeOp(lhs, rhs, trans_a, trans_b, bias);
   if (kernel_->KType() == KernelType::kEager) {

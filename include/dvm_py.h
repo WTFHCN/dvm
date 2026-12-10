@@ -222,6 +222,9 @@ class DVM_API KernelPy {
     return ObjToPy(kernel_.Broadcast(PyToObj(input), GetShapeRef(shape)));
   }
   py::object ElementAny(py::object input) { return ObjToPy(kernel_.ElemAny(PyToObj(input))); }
+  py::object Conv2D(py::object x, py::object weight, int64_t padding) {
+    return ObjToPy(kernel_.Conv2D(PyToObj(x), PyToObj(weight), padding));
+  }
   py::object MatMul(py::object lhs, py::object rhs, bool trans_a, bool trans_b, py::object bias) {
     auto op = kernel_.MatMul(PyToObj(lhs), PyToObj(rhs), trans_a, trans_b, bias.is_none() ? nullptr : PyToObj(bias));
     return ObjToPy(op);
@@ -400,6 +403,8 @@ static inline void RegDvmPy(const py::module &m) {
     .def("copy", &KernelPy::Copy, "emit copy op")
     .def("concat", &KernelPy::Concat, "emit concat op")
     .def("split", &KernelPy::Split, "emit split op")
+    .def("conv2d", &KernelPy::Conv2D, "emit dense FP16 NHWC convolution with HWCN weights", py::arg("x"),
+         py::arg("weight"), py::arg("padding") = 0)
     .def("matmul", &KernelPy::MatMul, "emit matmul op", py::arg("lhs"), py::arg("rhs"), py::arg("trans_a"),
          py::arg("trans_b"), py::arg("bias") = py::none())
     .def("grouped_matmul", &KernelPy::GroupedMatMul, "emit grouped_matmul op", py::arg("lhs"), py::arg("rhs"),

@@ -23,6 +23,7 @@
 #include "xkernel.h"
 #include "msprof.h"
 #include "ops_m.h"
+#include "conv2d_tiling.h"
 
 namespace dvm {
 namespace {
@@ -693,6 +694,83 @@ void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   op->n_loop = CeilDiv(op->n_real, op->n0);
   op->k_loop = CeilDiv(op->k_real, op->k0);
   op->group_num = core_loop_;
+}
+
+Conv2DOp::Conv2DOp(NDObject *x, NDObject *weight, int64_t padding)
+    : CubeOp(x, weight, false, false), padding_(padding) {
+  obj_id_ = kConv2DOp;
+  int64_t next = 0;
+  ShapeProp(this, next);
+}
+
+void Conv2DOp::ShapeProp(NDObject *op, int64_t &) {
+  auto self = static_cast<Conv2DOp *>(op);
+  auto x = self->lhs_->shape_ref_;
+  auto w = self->rhs_->shape_ref_;
+  EXCEPTION_IF(!x || !w || x->size != 4 || w->size != 4, "Conv2D requires rank-four NHWC and HWCN shapes");
+  EXCEPTION_IF(w->data[0] != 3 || w->data[1] != 3 || w->data[2] != x->data[3],
+               "Conv2D requires a 3x3 HWCN filter matching the input channels");
+  // Bytecode indices and the native tiler use 32-bit extents.
+  constexpr int64_t max_dim = std::numeric_limits<int32_t>::max();
+  for (size_t i = 0; i < 4; ++i) {
+    EXCEPTION_IF(x->data[i] <= 0 || x->data[i] > max_dim || w->data[i] <= 0 || w->data[i] > max_dim,
+                 "Conv2D requires positive static dimensions in the int32 range");
+  }
+  auto &out = self->shape_;
+  out.Resize(4);
+  out[0] = x->data[0];
+  out[1] = x->data[1] + 2 * self->padding_ - 2;
+  out[2] = x->data[2] + 2 * self->padding_ - 2;
+  out[3] = w->data[3];
+  EXCEPTION_IF(out[1] <= 0 || out[2] <= 0 || out[1] * out[2] > max_dim,
+               "Conv2D output spatial extent is outside the supported range");
+}
+
+void Conv2DOp::NormalizeCube() {
+  int64_t next = 0;
+  ShapeProp(this, next);
+  m_real_ = shape_[1] * shape_[2];
+  n_real_ = shape_[3];
+  ndd_.Reset(3);
+  ndd_.dims[0] = n_real_;
+  ndd_.dims[1] = m_real_;
+  ndd_.dims[2] = shape_[0];
+}
+
+void Conv2DOp::CodeGen(vCubeOp *op, CubeTuner *) {
+#ifdef DVM_C310_CONV2D
+  *op = {};
+  auto &tiling = *reinterpret_cast<vConv2DTiling *>(op + 1);
+  tiling.key = 0;
+  Conv2DGrid grid{};
+  if (auto error = GetConv2DTiling(lhs_->shape_ref_->data, shape_.data, padding_, &tiling, &grid)) {
+    if (!tiling.key) DvmException(error);
+    DvmException((std::string(error) + " (key " + std::to_string(tiling.key) + ")").c_str());
+  }
+  core_loop_ = block_dim_ = grid.blocks;
+  EXCEPTION_IF(block_dim_ > g_system.CoreNum(CoreType::kAIC), "Conv2D tiling exceeds the available Cube cores");
+  m0_ = op->m0 = grid.rows;
+  n0_ = op->n0 = grid.channels;
+  op->group_num = grid.blocks;
+  op->m_loop = grid.row_groups;
+  op->n_loop = grid.channel_groups;
+  op->m_real = m_real_;
+  op->n_real = n_real_;
+  op->flags = V_CUBE_FLAG_CONV2D;
+  op->gm_a = static_cast<NDAccess *>(lhs_)->addr_.data;
+  op->gm_b = static_cast<NDAccess *>(rhs_)->addr_.data;
+#else
+  DvmException("Conv2D requires the CANN Conv2DV2 template");
+#endif
+}
+
+NDObject *Conv2DOp::Clone(CloneHelper &h) {
+  return new Conv2DOp(h.GetClone(lhs_), h.GetClone(rhs_), padding_);
+}
+
+void Conv2DOp::Dump(bool verbose, std::ostringstream &oss) {
+  oss << "Conv2D";
+  if (verbose) oss << "<NHWC, HWCN, padding=" << padding_ << ">";
 }
 
 GmmOp::GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, NDObject *group_list,

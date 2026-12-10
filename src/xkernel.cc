@@ -97,7 +97,7 @@ uint8_t *CubeKernel::DoCodeGen(uint8_t *code_ptr, uint64_t core_limit) {
     auto rhs = static_cast<NDAccess *>(cube_op_->rhs_);
     code_.BindOpFast(rhs->addr_, lhs->addr_);
   }
-  return code_ptr + sizeof(vCubeOp);
+  return code_ptr + CubeKernel::ReserveCodeSize();
 }
 
 uint64_t CubeKernel::CodeGen() {
@@ -110,11 +110,12 @@ uint64_t CubeKernel::CodeGen() {
 }
 
 void CubeKernel::Dump(std::ostringstream &oss, const std::string &indent, bool rgraph) {
+  const char *name = cube_op_->obj_id_ == kConv2DOp ? "Conv2D" : "MatMul";
   if (rgraph) {
     oss << indent << "rgraph.cube() {\n";
     std::string body_indent = indent + "  ";
     oss << body_indent << "%3" << *cube_op_->shape_ref_;
-    oss << " = MatMul(%0" << *cube_op_->lhs_->shape_ref_ << ", %1" << *cube_op_->rhs_->shape_ref_ ;
+    oss << " = " << name << "(%0" << *cube_op_->lhs_->shape_ref_ << ", %1" << *cube_op_->rhs_->shape_ref_;
     if (cube_op_->bias_) {
       oss << ", %2" << *cube_op_->bias_->shape_ref_;
     }
@@ -124,7 +125,7 @@ void CubeKernel::Dump(std::ostringstream &oss, const std::string &indent, bool r
     oss << indent << "vgraph.cube(tile_num=" << cube_op_->core_loop_ << ") {\n";
     std::string body_indent = indent + "  ";
     oss << body_indent << "%3" << cube_op_->nd_;
-    oss << " = MatMul(%0" << cube_op_->lhs_->nd_ << ", %1" << cube_op_->rhs_->nd_;
+    oss << " = " << name << "(%0" << cube_op_->lhs_->nd_ << ", %1" << cube_op_->rhs_->nd_;
     if (cube_op_->bias_) {
       oss << ", %2" << cube_op_->bias_->nd_;
     }
@@ -281,7 +282,7 @@ MixKernelBase::GenOut MixKernelBase::DoCodeGen(uint8_t *code_ptr, uint64_t core_
     code_.BindOpFast(sload_->addr_, cube_op_->output_->addr_);
   } else if (cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
     CubeStoreType sync_type = (cube_code->flags & V_CUBE_FLAG_OUT_FP32) ? kCubeStoreGM : g_system.GetCubeStoreType();
-    if (sync_type == kCubeStoreUB) {
+    if (cube_op_->obj_id_ == kConv2DOp || sync_type == kCubeStoreUB) {
       static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_FROM_CC;
       cube_code->flags |= V_CUBE_FLAG_STORE_UB;
     } else {
@@ -300,6 +301,18 @@ MixKernelBase::GenOut MixKernelBase::DoCodeGen(uint8_t *code_ptr, uint64_t core_
     }
   } else {
     code_.BindOpFast(sload_->addr_, cube_op_->output_->addr_);
+  }
+  if (cube_op_->obj_id_ == kConv2DOp) {
+    // The UB tile has padded channels even for Co=1. The visitor clips GM accesses to logical NHWC.
+    for (auto op : post_fusion_->objects_) {
+      if (auto nd = op->Ndd(); nd && nd->dims.size() == 4) {
+        nd->dims[0] = cube_op_->n0_;
+        nd->dims[1] = cube_op_->m0_;
+        nd->dims[2] = nd->dims[3];
+        nd->dims.resize(3);
+      }
+      op->DimChanged();
+    }
   }
   ShardParam shard;
   shard.base = 0;
@@ -841,6 +854,24 @@ MixKernel::~MixKernel() {
 
 uint64_t MixKernel::CodeGen() {
   CubeKernel::NormalizeCube();
+  if (cube_op_->obj_id_ == kConv2DOp) {
+    EXCEPTION_IF(!post_fusion_ || !sload_ || !cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO),
+                 "Conv2D requires a fused pointwise consumer and a final Vector store");
+    bool has_store = false;
+    for (auto op : post_fusion_->build_ops_) {
+      auto id = op->obj_id_;
+      EXCEPTION_IF(id != kLoad && id != kStore && id != kUnary && id != kBinary && id != kBinaryS && id != kCast,
+                   "Conv2D supports contiguous pointwise epilogues");
+      has_store |= id == kStore;
+      if (id == kLoad) {
+        auto &shape = *cube_op_->shape_ref_;
+        EXCEPTION_IF(op->shape_ref_->size != shape.size ||
+                     !std::equal(shape.data, shape.data + shape.size, op->shape_ref_->data),
+                     "Conv2D epilogue tensor loads must match the output shape");
+      }
+    }
+    EXCEPTION_IF(!has_store, "Conv2D requires a final Vector store");
+  }
   CubeOp::Tactics tactics;
   cube_op_->InferTactics(tactics);
   uint64_t workspace_size = 0;

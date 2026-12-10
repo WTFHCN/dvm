@@ -69,6 +69,18 @@ else
 LD_FLAGS = -L${ASCEND_HOME_PATH}/lib64 -lascendcl
 endif
 LD_FLAGS += -lprofapi -ldl
+
+CONV_OPP := $(ASCEND_OPP_PATH)/built-in/op_impl/ai_core/tbe/impl/ops_nn/ascendc
+# The device template and tiling ABI below target the CANN 9.2 OPP.
+CONV_OPP_VERSION := $(shell sed -n 's/^Version=//p' "$(ASCEND_OPP_PATH)/version.info" 2>/dev/null)
+DVM_CONV2D ?= $(if $(and $(filter 9.2.%,$(CONV_OPP_VERSION)),$(wildcard $(CONV_OPP)/conv2d_v2/arch35/conv2d_v2.h)),1,0)
+ifeq ($(DVM_CONV2D),1)
+OBJ += conv2d_tiling.o
+CFLAGS += -DDVM_C310_CONV2D
+CCE_FLGAS_C310 += -DDVM_C310_CONV2D
+LD_FLAGS += -lmetadef -lopp_registry -lplatform -lgraph_base -lexe_graph -lregister -lc_sec
+CONV_DEVICE_OBJ := vm_conv2d_c310.o
+endif
 endif
 
 CXX_VERSION := $(shell $(CXX) --version 2>/dev/null | head -n 1)
@@ -96,7 +108,7 @@ else
 XXDI = python3 scripts/xxdi.py
 endif
 
-HEADERS = $(OBJ:.o=.h) isa.h runtime.h
+HEADERS = $(OBJ:.o=.h) isa.h isa_mix.h runtime.h
 ifeq ($(DVM_ARCH),gpu)
 HEADERS += vm_gpu.h
 endif
@@ -135,7 +147,7 @@ pybind_api.o: pybind_api.cc pybind_api.h dvm_py.h $(HEADERS)
 dry_run.o: dry_run.cc isa.h vm_aiv.cce vm_aic.cce $(HEADERS)
 	$(CXX) -c $(CFLAGS) $< -o $@
 
-${OBJ}: %.o: %.cc $(HEADERS)
+$(filter-out conv2d_tiling.o,$(OBJ)): %.o: %.cc $(HEADERS)
 	$(CXX) -c $(CFLAGS) $< -o $@
 
 ifeq ($(DVM_ARCH),gpu)
@@ -158,13 +170,13 @@ vm.o: g_vkernel_c220_bin g_vkernel_c310_bin
 ifneq ($(PRE_ASCEND),)
 g_vkernel_c220_bin: prebuild/g_vkernel_c220_bin
 	cp -f $< $@
-g_vkernel_c310_bin: prebuild/g_vkernel_c310_bin
+g_vkernel_c310_bin: prebuild/g_vkernel_c310_bin .dvm-build-config
 	cp -f $< $@
 else
 g_vkernel_c220_bin: vm_aiv_c220.o vm_aic_c220.o
 	ld.lld -Ttext=0 vm_aic_c220.o vm_aiv_c220.o -static -o g_vkernel_c220_bin
-g_vkernel_c310_bin: vm_aiv_c310.o vm_aic_c310.o
-	ld.lld -Ttext=0 vm_aic_c310.o vm_aiv_c310.o -static -o g_vkernel_c310_bin
+g_vkernel_c310_bin: vm_aiv_c310.o vm_aic_c310.o $(CONV_DEVICE_OBJ)
+	ld.lld -Ttext=0 vm_aic_c310.o vm_aiv_c310.o $(CONV_DEVICE_OBJ) -static -o g_vkernel_c310_bin
 endif
 
 vm_aiv_c220.o: vm_aiv.cce isa.h vm_aiv.h vm_aic_c220.o
@@ -173,11 +185,33 @@ vm_aiv_c220.o: vm_aiv.cce isa.h vm_aiv.h vm_aic_c220.o
 vm_aic_c220.o: vm_aic.cce isa.h vm_aic.h
 	ccec -c -O2 $(CCE_FLGAS_C220) --cce-aicore-arch=dav-c220-cube src/vm_aic.cce -o vm_aic_c220.o
 
-vm_aiv_c310.o: vm_aiv_c310.cce isa.h vm_aiv.h vm_aic_c310.o
-	ccec -c -O2 $(CCE_FLGAS_C310) $(ASCENDC_FLAGS) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET) --cce-aicore-arch=dav-c310-vec src/vm_aiv_c310.cce -o vm_aiv_c310.o
+COMPILE_AIV_C310 = ccec -c -O2 $(CCE_FLGAS_C310) $(ASCENDC_FLAGS) --cce-aicore-arch=dav-c310-vec
+vm_aiv_c310.o: vm_aiv_c310.cce isa.h vm_aiv.h vm_aic_c310.o $(CONV_DEVICE_OBJ)
+	$(COMPILE_AIV_C310) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET) $< -o $@
+ifeq ($(DVM_CONV2D),1)
+	# Device linking groups the added Cube text ahead of the Vector entry. Resolve its actual address.
+	ld.lld -Ttext=0 vm_aic_c310.o $@ $(CONV_DEVICE_OBJ) -static -o build/conv2d/layout.elf
+	$(COMPILE_AIV_C310) -D VMAIN_OFFSET=0x$$(llvm-objdump -t build/conv2d/layout.elf | awk '$$NF == "dvm_mix_aiv" {print $$1}') $< -o $@
+endif
 
-vm_aic_c310.o: vm_aic_c310.cce isa.h vm_aic.h
+vm_aic_c310.o: vm_aic_c310.cce isa.h isa_mix.h vm_aic.h .dvm-build-config
 	ccec -c -O2 $(CCE_FLGAS_C310) --cce-aicore-arch=dav-c310-cube src/vm_aic_c310.cce -o vm_aic_c310.o
+
+ifeq ($(DVM_CONV2D),1)
+CONV_HEADER := build/conv2d/conv_tiling.h
+$(CONV_HEADER): scripts/conv2d_tiling_header.py $(ASCEND_OPP_PATH)/version.info
+	mkdir -p $(@D)
+	$(PYTHON) $< $@
+
+# The CANN registry and context builder use the old libstdc++ string ABI.
+conv2d_tiling.o: src/conv2d_tiling.cc src/conv2d_tiling.h src/isa_mix.h $(CONV_HEADER)
+	$(CXX) -c $(CFLAGS) -Wno-deprecated-declarations -D_GLIBCXX_USE_CXX11_ABI=0 -Ibuild/conv2d $< -o $@
+
+vm_conv2d_c310.o: src/vm_conv2d_c310.cce src/isa_mix.h $(CONV_HEADER) src/kernel_tiling/kernel_tiling.h
+	ccec -c -O2 $(CCE_FLGAS_C310) $(ASCENDC_FLAGS) -I$(ASCEND_HOME_PATH)/asc/include/adv_api \
+	  -Ibuild/conv2d -Isrc -I$(CONV_OPP)/conv2d_v2 -I$(CONV_OPP)/inc -DASC_DEVKIT_VERSION_NUM=90200000 \
+	  --cce-aicore-arch=dav-c310-cube $< -o $@
+endif
 
 prebuild: g_vkernel_c220_bin g_vkernel_c310_bin
 	cp -f g_vkernel_c220_bin prebuild/g_vkernel_c220_bin

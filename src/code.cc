@@ -1246,6 +1246,11 @@ class DisAssembler {
   }
 
   void DasCubeBody(vCubeOp *op, const std::string &indent) {
+    if (op->flags & V_CUBE_FLAG_CONV2D) {
+      auto tiling = reinterpret_cast<const vConv2DTiling *>(op + 1);
+      oss << indent << "Conv2D.NHWC.HWCN key=" << tiling->key << ", m0=" << op->m0 << ", n0=" << op->n0;
+      return;
+    }
     oss << indent << "MatMul." << op->m_real << "x" << op->k_real << "x" << op->n_real << " "
         << reinterpret_cast<void *>(op->gm_c) << " " << reinterpret_cast<void *>(op->gm_a) << " "
         << reinterpret_cast<void *>(op->gm_b);
@@ -1431,8 +1436,9 @@ class DisAssembler {
     oss << ") {" << std::endl;
     DasCubeBody(cube, sub_indent + "  ");
     oss << std::endl << sub_indent << "}" << std::endl;
-    bcode += sizeof(vCubeOp);
-    bcode_size -= sizeof(vCubeOp);
+    auto cube_size = vCubeOp::CodeSize(cube->flags);
+    bcode += cube_size;
+    bcode_size -= cube_size;
     auto offset = vGetBitRange(entry, V_ENTRY_VE_VISIT_OFFSET_OFFSET, V_ENTRY_VE_VISIT_OFFSET_BITS);
     auto visit_code = reinterpret_cast<bcodeptr_t>(bcode + offset * sizeof(uint64_t));
     vVisitMix visit;

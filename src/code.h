@@ -128,7 +128,8 @@ class Code : public CodeWrap {
   static inline uint64_t GenEntryMix(const MixVisitCoder *visit, uint64_t slice[], uint64_t tail[], uint64_t stride[],
                                      uint64_t subtile0, uint64_t subtile1, uint8_t *code_begin, uint8_t *&code_end) {
     auto visit_code = reinterpret_cast<uint64_t *>(code_end);
-    uint64_t visit_offset = (code_end - code_begin - sizeof(vCubeOp)) / sizeof(uint64_t);
+    auto cube_size = vCubeOp::CodeSize(reinterpret_cast<const vCubeOp *>(code_begin)->flags);
+    uint64_t visit_offset = (code_end - code_begin - cube_size) / sizeof(uint64_t);
     for (auto &r : visit->rel_relocs_) {
       *(r.first + r.second) |= static_cast<uint64_t>(visit_code - r.first);
     }

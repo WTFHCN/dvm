@@ -34,7 +34,7 @@ class CubeKernel : public VKernel {
   void Clone(VKernel *base, CloneHelper &helper) override;
 
   void SetTuner(CubeTuner *tuner) { tuner_ = tuner; }
-  size_t ReserveCodeSize() { return sizeof(vCubeOp); }
+  size_t ReserveCodeSize() { return vCubeOp::CodeSize(cube_op_->obj_id_ == kConv2DOp ? V_CUBE_FLAG_CONV2D : 0); }
   void NormalizeCube() {
     if (cube_op_->output_ == nullptr) {
       auto output = new NDStore(nullptr, cube_op_);

@@ -555,7 +555,13 @@ __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
   uint64_t midx;
   uint64_t nidx;
   uint64_t cidx;
-  vCubeOp::IndexCompute(group_idx, cube->swizzle, cube->m_loop, cube->n_loop, midx, nidx, cidx);
+  if (cube->flags & V_CUBE_FLAG_CONV2D) {
+    nidx = group_idx % cube->n_loop;
+    midx = group_idx / cube->n_loop % cube->m_loop;
+    cidx = group_idx / cube->n_loop / cube->m_loop;
+  } else {
+    vCubeOp::IndexCompute(group_idx, cube->swizzle, cube->m_loop, cube->n_loop, midx, nidx, cidx);
+  }
   uint64_t pos = cidx << V_MM_POS_C_OFFSET | midx << V_MM_POS_M_OFFSET | nidx << V_MM_POS_N_OFFSET;
   bool last_m = (midx + 1) * cube->m0 > cube->m_real;
   bool last_n = (nidx + 1) * cube->n0 > cube->n_real;

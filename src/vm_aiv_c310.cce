@@ -2520,9 +2520,11 @@ extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t e
     RegTable()->vm_code_base = main_addr;
     pipe_barrier(PIPE_ALL);
   } else if (ktype == V_ENTRY_TYPE_VE) {
+    auto cube_addr = body_addr;
     if (entry & V_ENTRY_FLAG_CUBE_MIX) {
-      body_addr += sizeof(vCubeOp);
-      code_size -= sizeof(vCubeOp) / sizeof(uint64_t);
+      auto size = vCubeOp::CodeSize(reinterpret_cast<__gm__ vCubeOp *>(body_addr)->flags);
+      body_addr += size;
+      code_size -= size / sizeof(uint64_t);
       vBlockGroupInit(blockidx >> 1, blocknum >> 1);
     }
     copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)PC_BASE, (__gm__ uint8_t *)body_addr, 0, 1,
@@ -2535,7 +2537,7 @@ extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t e
     RegTable()->vm_code_base = main_addr;
     wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
     if (entry & V_ENTRY_FLAG_CUBE_MIX) {
-      vVisitMix::UpdateCube(visit_code, body_addr - sizeof(vCubeOp));
+      vVisitMix::UpdateCube(visit_code, cube_addr);
     }
     tile = ((VisitFunc)GetFunc(visit_id, main_addr))(visit_code);
   }

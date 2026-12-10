@@ -545,6 +545,7 @@ static constexpr ObjectMeta GenObjectMeta() {
     {kGenSimd0, 0, nullptr, nullptr, nullptr, GmmOp::ShapeProp},                                              // GmmOp
     {kGenSimd1, F_IP | F_NS | F_LR, nullptr, nullptr, nullptr},                           // Bitcast
     {kGenSimd3, F_IP | F_NS | F_LR | F_RR, nullptr, nullptr, nullptr, nullptr},  // FmaOp
+    {kGenSimd0, 0, nullptr, nullptr, nullptr, Conv2DOp::ShapeProp},  // Conv2DOp
   };
 
   ObjectMeta meta;

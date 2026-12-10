@@ -1,0 +1,93 @@
+/**
+ * Copyright 2026 Huawei Technologies Co., Ltd
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "kernel_basic_intf.h"
+#include "conv_tiling.h"
+#include "isa_mix.h"
+#include "arch35/conv2d_v2.h"
+
+using Fmap = ConvType<TPosition::GM, ConvFormat::NHWC, half>;
+using Weight = ConvType<TPosition::GM, ConvFormat::HWCN, half>;
+using Output = ConvType<TPosition::VECCALC, ConvFormat::NHWC, half>;
+using Bias = ConvType<TPosition::GM, ConvFormat::ND, half>;
+using Scale = ConvType<TPosition::GM, ConvFormat::ND, uint64_t>;
+
+template <int8_t L0PingPong>
+using Config = Conv2DV1Param<0, 0, 0, L0PingPong, static_cast<int8_t>(conv::ConvOutputOrder::M_MODE),
+                             0, 0, 0, 0, 0, 0>;
+
+template <int8_t L0PingPong>
+class MixConv : public Conv2dBase<Fmap, Weight, Output, Bias, Scale, Config<L0PingPong>> {
+ public:
+  __aicore__ inline void Run(uint64_t x, uint64_t weight, const Conv2DTilingData &tiling, uint64_t ub,
+                             uint64_t rows, uint64_t channels) {
+    this->Conv2dKernelInit(reinterpret_cast<GM_ADDR>(x), reinterpret_cast<GM_ADDR>(weight), nullptr, nullptr,
+                           nullptr, tiling);
+    auto &convOp = this->conv;
+    convOp.SetSingleOutputShape(this->singleCoreN, this->singleCoreM, this->singleCoreBatch);
+    convOp.SetFmapStartPosition(this->mIdxStart);
+    convOp.SetWeight(this->filterGm);
+    convOp.SetFmap(this->fmapGm);
+    convOp.ConvPreProcess();
+    while (convOp.Iterate()) {
+      StoreTile(ub, rows, channels);
+    }
+    convOp.ConvPostProcess();
+    convOp.End();
+  }
+
+ private:
+  __aicore__ inline void StoreTile(uint64_t ub, uint64_t rows, uint64_t channels) {
+    uint64_t first = (ub >> 16) & 0xffff;
+    uint64_t tiles = first + (ub & 0xffff);
+    uint64_t split = ((rows + tiles - 1) / tiles) * first;
+    LocalTensor<half> dst(TPosition::VECCALC, ub >> 32, rows * channels);
+    // Both AIVs execute VisitMix, including an AIV with an empty tail.
+    for (unsigned sub = 0; sub < 2; ++sub) {
+      wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_ID + V_INTRA_BLOCK_AIV_OFFSET * sub);
+      uint64_t start = sub * split;
+      if (start < this->singleCoreM) {
+        auto remaining = this->singleCoreM - start;
+        FixpipeParamsArch3510<CO2Layout::ROW_MAJOR> params;
+        params.mSize = remaining < split ? remaining : split;
+        params.nSize = (this->singleCoreN + 15) / 16 * 16;
+        params.srcStride = (this->singleCoreM + 15) / 16 * 16;
+        params.dstStride = channels;
+        params.params.ndNum = 1;
+        params.quantPre = QuantMode_t::F322F16;
+        params.subBlockId = sub;
+        params.unitFlag = (sub == 0 && remaining > split) ? conv::UNIT_FLAG_ENABLE_ONLY : conv::UNIT_FLAG_ENABLE_WITH_FLIP;
+        AscendC::Fixpipe<half, float, conv::CFG_ROW_MAJOR_UB>(dst, this->conv.ctx.cl0[start * 16], params);
+      }
+      set_intra_block(PIPE_FIX, V_INTRA_UB_MIX_FORWARD_ID + V_INTRA_BLOCK_AIV_OFFSET * sub);
+    }
+  }
+};
+
+extern "C" __aicore__ void dvm_conv2d_c310(uint64_t x, uint64_t weight, __gm__ const vConv2DTiling *encoded,
+                                          uint64_t ub, uint64_t rows, uint64_t channels) {
+  Conv2DTilingData tiling;
+  auto words = reinterpret_cast<uint32_t *>(&tiling);
+  auto raw = reinterpret_cast<__gm__ const uint32_t *>(encoded->data);
+  for (unsigned i = 0; i < sizeof(tiling) / sizeof(uint32_t); ++i) words[i] = raw[i];
+  if (encoded->key == vConv2DTiling::M_MODE) {
+    MixConv<0> conv;
+    conv.Run(x, weight, tiling, ub, rows, channels);
+  } else {
+    MixConv<3> conv;
+    conv.Run(x, weight, tiling, ub, rows, channels);
+  }
+}
