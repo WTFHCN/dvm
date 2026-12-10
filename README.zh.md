@@ -139,6 +139,10 @@ print(z)
 更多示例包括 [BatchNorm](examples/02_batchnorm.py)、[Attention](examples/03_attention.py)
 和 [MatMul 后融合](examples/04_matmul_post_fusion.py)。
 
+在 Ascend950（C310）和 CANN 9.2 Conv2DV2 算子包上，静态 Mix Kernel 可以将 3×3 FP16 卷积、残差加和 ReLU 融合到一次调用。
+输入使用连续 NHWC，权重使用连续 HWCN。首版支持 stride、dilation、groups 均为 1，对称 padding 取 0 或 1，
+且每个 Cube 核处理一个输出 tile 的 Conv2DV2 切分（key 256、448）。[可运行的 Conv2D 示例](examples/05_conv2d_post_fusion.py)
+
 C++ 应用需包含 DVM 头文件并链接 `libdvm.a`，具体见 [C++ 示例](examples/cc/README.md)。
 
 ### 在 PyTorch 中使用 DVM 融合

@@ -12,7 +12,13 @@ fuse_graph(x[1024]:float, y[1024]:float) -> [1024]:float {
 ## 编译执行
 1. 切换到当前路径下。执行如下编译命令, 完成add程序编译:
    ```bash
-   ${CXX:-g++} -I../../include -I${ASCEND_HOME_PATH}/include -L${ASCEND_HOME_PATH}/lib64 -ldl -lascendcl muladd.cc ../../libdvm.a -o add
+   conv_libs=()
+   if ar t ../../libdvm.a | grep -qx conv2d_tiling.o; then
+     conv_libs=(-lmetadef -lopp_registry -lplatform -lgraph_base -lexe_graph -lregister -lc_sec)
+   fi
+   ${CXX:-g++} -std=c++17 -I../../include -I"${ASCEND_HOME_PATH}/include" \
+     muladd.cc ../../libdvm.a -L"${ASCEND_HOME_PATH}/lib64" "${conv_libs[@]}" \
+     -lascendcl -lprofapi -ldl -o add
    ```
 2. 执行编译生成的add程序
    ```bash

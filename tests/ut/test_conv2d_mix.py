@@ -1,3 +1,18 @@
+# Copyright 2026 Huawei Technologies Co., Ltd
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ============================================================================
+
 import numpy as np
 import pytest
 
@@ -11,6 +26,9 @@ CASES = [
     (1, 19, 21, 17, 31, 1, 256),
     (1, 7, 13, 17, 1, 1, 256),
     (1, 56, 56, 64, 64, 1, 448),
+    (4, 64, 64, 128, 128, 1, 448),
+    (2, 128, 128, 64, 64, 1, 448),
+    (1, 160, 160, 64, 64, 1, 448),
 ]
 
 
@@ -96,6 +114,15 @@ def test_conv2d_rejects_unsupported_key():
     weight = kernel.load(np.ones((3, 3, 1, 1), dtype=np.float16))
     kernel.store(kernel.maximum(kernel.conv2d(x, weight, padding=1), 0.0))
     with pytest.raises(RuntimeError, match="unsupported CANN Conv2DV2 tiling key"):
+        kernel.codegen()
+
+
+def test_conv2d_rejects_multiple_output_tiles_per_core():
+    kernel = Tester("mix")
+    x = kernel.load([1, 224, 224, 64], "float16")
+    weight = kernel.load([3, 3, 64, 64], "float16")
+    kernel.store(kernel.maximum(kernel.conv2d(x, weight, padding=1), 0.0))
+    with pytest.raises(RuntimeError, match="one complete output tile per Cube core"):
         kernel.codegen()
 
 
