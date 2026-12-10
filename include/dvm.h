@@ -39,7 +39,7 @@ enum GatherMode {
   kSliceGather = 1,
 };
 
-enum UnaryType {
+enum DVM_API UnaryType {
   kSqrt = 0,
   kAbs,
   kLog,
@@ -55,7 +55,7 @@ enum UnaryType {
   kUnaryTypeEnd,
 };
 
-enum BinaryType {
+enum DVM_API BinaryType {
   kEqual = 0,
   kNotEqual,
   kGreater,
@@ -77,7 +77,7 @@ enum BinaryType {
   kBinaryTypeEnd,
 };
 
-enum ReduceType {
+enum DVM_API ReduceType {
   kSum = 0,
   kMax,
   kMin,
