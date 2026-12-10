@@ -2831,8 +2831,6 @@ uint64_t SpecVector<dyn_shape>::CodeGen() {
   for (auto red : post_reduces_) {
     static_cast<ReduceOp *>(red)->UnsetCum();
   }
-  int64_t live_peak = 0;
-  int64_t tile_size_limit = 0;
   if constexpr (dyn_shape) {
     Clear();
     if (static_ops_.empty()) {
@@ -2840,15 +2838,9 @@ uint64_t SpecVector<dyn_shape>::CodeGen() {
       Optimize<true>(build_ops_, adopt_ops_);
       BrokerInit();
       StaticInit(build_ops_);
+      SchInit(build_ops_);
     }
     if (!Normalize(false) || !BrokerAffine()) {
-      return FallCodeGen();
-    }
-    BuildDomain();
-    PrepareTiling();
-    live_peak = Analyze();
-    tile_size_limit = TileSizeLimit(live_peak);
-    if (reduce_fall_check(tile_size_limit)) {
       return FallCodeGen();
     }
   } else {
@@ -2858,15 +2850,17 @@ uint64_t SpecVector<dyn_shape>::CodeGen() {
     }
     Optimize<false>(objects_, build_ops_);
     StaticInit(objects_);
-    BuildDomain();
-    PrepareTiling();
-    live_peak = Analyze();
-    tile_size_limit = TileSizeLimit(live_peak);
-    if (reduce_fall_check(tile_size_limit)) {
-      return FallCodeGen();
-    }
+    SchInit(objects_);
   }
+  BuildDomain();
+  PrepareTiling();
   use_fall_ = false;
+  if (tile_size_ && sch_gen_) {
+    if (auto ret = sch_gen_->CodeGen(); ret != -1) return ret;
+  }
+  auto live_peak = Analyze();
+  auto tile_size_limit = TileSizeLimit(live_peak);
+  if (reduce_fall_check(tile_size_limit)) return FallCodeGen();
   if (unlikely(!tile_size_)) {
     ProcessIdle();
     return 0;

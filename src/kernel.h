@@ -117,6 +117,7 @@ class VectorKernel : public VKernel {
 
   void Dump(std::ostringstream &oss, const std::string &indent, bool rgraph) override;
 
+  virtual bool HasPostReduce() const { return false; }
   void BuildDomain();
   void PrepareTiling();
 
@@ -420,6 +421,7 @@ class _SpecVector : public VKernelD {
   void Append(NDObject *obj) override;
   void Dump(std::ostringstream &oss, const std::string &indent, bool rgraph) override;
   void Clone(VKernel *base, CloneHelper &helper) override;
+  bool HasPostReduce() const override { return !post_reduces_.empty(); }
   void Next() { last_stage_++; }
 
  protected:

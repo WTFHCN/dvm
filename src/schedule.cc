@@ -1455,6 +1455,10 @@ class ReduceSch : public SchGenHelper {
       ~RestoreIO() { sch.ResetStrides(); }
     } restore{*this};
     SpaceInit();
+    if (kernel_->HasPostReduce()) {
+      saved_dims_.resize(space_records_.size());
+      for (size_t i = 0; i < space_records_.size(); ++i) saved_dims_[i] = space_records_[i].ndd->dims;
+    }
     for (auto op : kernel_->static_ops_) AllocStride(static_cast<NDAccess *>(op));
     if (layout.split_axis >= 0) {
       SpaceSplit(layout.split_axis, domain[layout.split_axis] / layout.fragment, layout.fragment);
@@ -1466,11 +1470,32 @@ class ReduceSch : public SchGenHelper {
     for (auto op : kernel_->static_ops_) {
       if (op->nd_.dims() == output) static_cast<NDAccess *>(op)->stride_ = nullptr;
     }
-    return kernel_->DoCodeGen(cores);
+    if (!kernel_->HasPostReduce()) return kernel_->DoCodeGen(cores);
+
+    kernel_->PrepareTiling();
+    auto live_peak = kernel_->Analyze();
+    auto limit = kernel_->TileSizeLimit(live_peak);
+    VectorKernel::TileUpdate update;
+    kernel_->ShapeTiling(limit, cores, update);
+    const auto &region = kernel_->tile_region_;
+    size_t first_tiled_axis = region.depth ? region.starts[region.depth - 1] : domain.size();
+    // A fused consumer needs the complete reduction in its tile.
+    if (std::equal(domain.data() + first_tiled_axis, domain.data() + domain.size(),
+                   output.data() + first_tiled_axis)) {
+      kernel_->ApplyTiling(update);
+      if (kernel_->tile_info_.flags & ObjectMeta::kSimdDim) kernel_->AlignSimd(limit);
+      return kernel_->TileGen(live_peak, cores);
+    }
+    for (size_t i = 0; i < space_records_.size(); ++i) space_records_[i].ndd->dims = saved_dims_[i];
+    ResetStrides();
+    for (auto op : kernel_->objects_) op->Clear(op->index_);
+    kernel_->PrepareTiling();
+    return -1;
   }
 
  private:
   const NDObject *reduce_;
+  std::vector<DimArray> saved_dims_;
 };
 }  // namespace
 

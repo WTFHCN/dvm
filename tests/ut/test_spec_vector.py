@@ -32,6 +32,91 @@ def test_spec_base():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("kind", ["vector:spec", "vector:spec,dyn"])
+@pytest.mark.parametrize("normalize", [False, True], ids=["statistics", "forward"])
+def test_spec_batch_norm_training(kind, normalize):
+    t = Tester(kind, use_pass_opt=True)
+    shape = (192, 3072, 7, 7)
+    axes = (0, 2, 3)
+    rng = np.random.default_rng(123)
+    data = rng.integers(-4, 5, size=shape, dtype=np.int8).astype(np.float32)
+    x = t.load(data)
+    total = t.sum(x, axes, True)
+    square_total = t.sum(t.mul(x, x), axes, True)
+    if normalize:
+        t.spec_next()
+        count = shape[0] * shape[2] * shape[3]
+        mean = t.mul(total, 1.0 / count)
+        var = t.sub(t.mul(square_total, 1.0 / count), t.mul(mean, mean))
+        invstd = t.div(1.0, t.sqrt(t.add(var, 1e-5)))
+        normalized = t.mul(t.sub(x, mean), invstd)
+        mean_ref = data.mean(axis=axes, keepdims=True, dtype=np.float64)
+        var_ref = data.var(axis=axes, keepdims=True, dtype=np.float64)
+        invstd_ref = 1.0 / np.sqrt(var_ref + 1e-5)
+        weight = rng.uniform(0.5, 1.5, size=mean_ref.shape).astype(np.float32)
+        bias = rng.normal(size=mean_ref.shape).astype(np.float32)
+        y = t.add(t.mul(normalized, t.load(weight)), t.load(bias))
+        t.store_expect(y, ((data - mean_ref) * invstd_ref * weight + bias).astype(np.float32))
+        t.store_expect(mean, mean_ref.astype(np.float32))
+        t.store_expect(invstd, invstd_ref.astype(np.float32))
+    else:
+        t.store_expect(total, data.sum(axis=axes, keepdims=True), eps=0)
+        t.store_expect(square_total, (data * data).sum(axis=axes, keepdims=True), eps=0)
+    assert t.run_check()
+    if dvm.Device.arch() == "AscendC310":
+        assert "vgraph.stages" not in t.dump()
+        das = t.das()
+        assert "view_load" in das
+        assert "store_atomic" not in das
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="C310 reduction scheduling")
+@pytest.mark.parametrize("shape,axes,atomic", [
+    pytest.param((4, 7, 1531, 13, 4, 4, 1), (1, 4), False, id="complete"),
+    pytest.param((256, 16, 128), (0, 2), True, id="partial"),
+])
+def test_spec_reduce_output_tile_multi_axis(shape, axes, atomic):
+    t = Tester("vector:spec", use_pass_opt=True)
+    data = np.random.default_rng(123).integers(-4, 5, shape, dtype=np.int8).astype(np.float32)
+    t.store_expect(t.sum(t.load(data), axes, True), data.sum(axis=axes, keepdims=True), eps=0)
+    assert t.run_check()
+    assert "vgraph.stages" not in t.dump()
+    das = t.das()
+    assert "view_load" in das
+    assert ("store_atomic" in das) == atomic
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="C310 reduction scheduling")
+def test_spec_reduce_output_tile_dynamic():
+    t = Tester("vector:spec,dyn", use_pass_opt=True)
+    x = t.load([-1, -1, -1], "float32")
+    axes = t.int_array()
+    reduced = t.sum(x, axes, True)
+    t.spec_next()
+    out = t.store(t.maximum(reduced, 0.0))
+    rng = np.random.default_rng(123)
+    for shape, axis, staged, view_load in [
+        ((8, 8, 512), 1, False, True),
+        ((16, 2, 32), 2, False, False),
+        ((2, 8, 64), 0, False, True),
+        ((4096, 8, 8), 0, True, None),
+        ((8, 8, 512), 1, False, True),
+    ]:
+        data = rng.integers(-4, 5, shape, dtype=np.int8).astype(np.float32)
+        t.input(x, data)
+        axes.update([axis])
+        t.run()
+        assert t.check(out, np.maximum(data.sum(axis=axis, keepdims=True), 0), eps=0)
+        assert ("vgraph.stages" in t.dump()) == staged
+        if not staged:
+            das = t.das()
+            assert ("view_load" in das) == view_load
+            assert "store_atomic" not in das
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_spec_fall_reshape():
     t = Tester("vector:spec")
     shape_a, shape_b, shape_c, red_dims = [10, 4, 64], [10, 4, 1], [10, 32, 8], (1,)
