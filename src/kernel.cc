@@ -2744,7 +2744,7 @@ void _SpecVector::Append(NDObject *obj) {
       if (in->obj_id_ == ObjectType::kReduce) {
         auto red = static_cast<ReduceOp *>(in);
         if (red->insn_ == nullptr) {
-          post_reduces_.push_back(in);
+          post_reduces_.push_back(red);
           if (!red->KeepDims()) {
             in = new ReshapeOp(red, red->shape_ref_);
             VKernelS::Append(in);
@@ -2813,68 +2813,34 @@ static bool ReduceTileInfer(NDObject *red, const NDSpaceData *dom, int64_t tile_
 
 template <bool dyn_shape>
 uint64_t SpecVector<dyn_shape>::CodeGen() {
-  auto reduce_fall_check = [this](int64_t tile_size_limit) -> bool {
-    if (!post_reduces_.empty()) {
-      auto ndd = dom_->nd_.data;
-      const_cast<NDSpaceData *>(ndd)->UpdateStride(lead_align_);
-      for (auto op : post_reduces_) {
-        if (ReduceTileInfer(op, ndd, tile_size_limit)) {
-          for (auto red : post_reduces_) {
-            static_cast<ReduceOp *>(red)->SetCum();
-          }
-          return true;
-        }
-      }
-    }
-    return false;
-  };
-  for (auto red : post_reduces_) {
-    static_cast<ReduceOp *>(red)->UnsetCum();
-  }
-  int64_t live_peak = 0;
-  int64_t tile_size_limit = 0;
-  if constexpr (dyn_shape) {
-    Clear();
-    if (static_ops_.empty()) {
-      BuildFallKernel(true);
-      Optimize<true>(build_ops_, adopt_ops_);
-      BrokerInit();
-      StaticInit(build_ops_);
-    }
-    if (!Normalize(false) || !BrokerAffine()) {
-      return FallCodeGen();
-    }
-    BuildDomain();
-    PrepareTiling();
-    live_peak = Analyze();
-    tile_size_limit = TileSizeLimit(live_peak);
-    if (reduce_fall_check(tile_size_limit)) {
-      return FallCodeGen();
-    }
-  } else {
-    BuildFallKernel(false);
-    if (!Normalize(true)) {
-      return FallCodeGen();
-    }
-    Optimize<false>(objects_, build_ops_);
-    StaticInit(objects_);
-    BuildDomain();
-    PrepareTiling();
-    live_peak = Analyze();
-    tile_size_limit = TileSizeLimit(live_peak);
-    if (reduce_fall_check(tile_size_limit)) {
-      return FallCodeGen();
-    }
-  }
+  for (auto red : post_reduces_) red->UnsetCum();
+  if (!fall_kernel_) BuildFallKernel(dyn_shape);
+  if (!NormBuild()) return FallCodeGen();
+
   use_fall_ = false;
+  PrepareTiling();
   if (unlikely(!tile_size_)) {
+    if (!post_reduces_.empty()) return FallCodeGen();
     ProcessIdle();
     return 0;
   }
-  uint64_t core_limit = g_system.CoreNum();
+  if (sch_gen_) {
+    if (auto ret = sch_gen_->CodeGen(); ret != -1) return ret;
+  }
+  return DoCodeGenInner(g_system.CoreNum());
+}
+
+template <bool dyn_shape>
+uint64_t SpecVector<dyn_shape>::DoCodeGenInner(uint64_t core_limit) {
+  auto live_peak = Analyze();
+  auto tile_size_limit = TileSizeLimit(live_peak);
   TileUpdate update;
   ShapeTiling(tile_size_limit, core_limit, update);
   ApplyTiling(update);
+  // ApplyTiling records any cross-tile accumulation on the reduction itself.
+  for (auto red : post_reduces_) {
+    if (!red->RoundTile().empty()) return FallCodeGen();
+  }
   if (tile_info_.flags & ObjectMeta::kSimdDim) {
     AlignSimd(tile_size_limit);
   }
@@ -3038,6 +3004,7 @@ void _SpecVector::BuildFallKernel(bool dyn_shape) {
 
 template <bool dyn_shape>
 uint64_t SpecVector<dyn_shape>::FallCodeGen() {
+  for (auto red : post_reduces_) red->SetCum();
   use_fall_ = true;
   auto ws_size = fall_kernel_->CodeGen();
   code_ = std::move(fall_kernel_->code_);

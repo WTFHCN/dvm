@@ -121,7 +121,7 @@ class VectorKernel : public VKernel {
   void PrepareTiling();
 
   uint8_t *DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_t code_reserve);
-  uint64_t DoCodeGenInner(uint64_t core_limit) {
+  virtual uint64_t DoCodeGenInner(uint64_t core_limit) {
     auto code_reserve = ReserveCodeSize();
     code_.Alloc(code_reserve + code_.HeadSize());
     auto code_end = DoCodeGen(core_limit, code_.data_ + code_.HeadSize(), code_reserve);
@@ -427,7 +427,7 @@ class _SpecVector : public VKernelD {
   bool use_fall_{false};
   int last_stage_{0};
   std::vector<int> stage_ids_;
-  std::vector<NDObject *> post_reduces_;
+  std::vector<ReduceOp *> post_reduces_;
   VKernel *fall_kernel_{nullptr};
 };
 
@@ -436,6 +436,7 @@ class SpecVector : public _SpecVector {
  public:
   SpecVector() : _SpecVector(dyn_shape ? KernelFlag::kDynamic : 0) {}
   uint64_t CodeGen() override;
+  uint64_t DoCodeGenInner(uint64_t core_limit) override;
   uint64_t FallCodeGen();
 };
 
