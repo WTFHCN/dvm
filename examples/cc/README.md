@@ -14,7 +14,7 @@ fuse_graph(x[1024]:float, y[1024]:float) -> [1024]:float {
    ```bash
    ${CXX:-g++} -std=c++17 -I../../include -I"${ASCEND_HOME_PATH}/include" \
      muladd.cc ../../libdvm.a -L"${ASCEND_HOME_PATH}/lib64" \
-     -lmetadef -lopp_registry -lplatform -lgraph_base -lexe_graph -lregister -lc_sec \
+     -lmetadef -lopp_registry -lplatform -lc_sec \
      -lascendcl -lprofapi -ldl -o add
    ```
 2. 执行编译生成的add程序

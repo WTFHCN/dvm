@@ -68,7 +68,8 @@ CFLAGS += -DVK_SIM_MODEL
 else
 LD_FLAGS = -L${ASCEND_HOME_PATH}/lib64 -lascendcl
 endif
-LD_FLAGS += -lprofapi -ldl -lmetadef -lopp_registry -lplatform -lgraph_base -lexe_graph -lregister -lc_sec
+LD_FLAGS += -lprofapi -ldl
+LD_FLAGS += -lmetadef -lopp_registry -lplatform -lc_sec
 
 CONV_OPP := $(ASCEND_OPP_PATH)/built-in/op_impl/ai_core/tbe/impl/ops_nn/ascendc
 endif
