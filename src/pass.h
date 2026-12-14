@@ -17,19 +17,10 @@
 #ifndef _DVM_PASS_H_
 #define _DVM_PASS_H_
 
-#include <algorithm>
-#include <functional>
 #include <vector>
 #include "ops.h"
 
 namespace dvm::pass {
-struct CloneAlias {
-  NDObject *origin;
-  NDObject *replacement;
-  bool operator<(const CloneAlias &other) const { return std::less<NDObject *>{}(origin, other.origin); }
-};
-using CloneAliases = std::vector<CloneAlias>;
-
 class ObjectList {
  public:
   ObjectList() : sentinel_(kDataTypeEnd) {}
@@ -75,14 +66,12 @@ class BasicBlock : public ObjectList {
     int64_t next;
     NDObject *user;
   };
-  BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker = nullptr, bool is_dynamic = false,
-             CloneAliases *aliases = nullptr);
+  BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker = nullptr, bool is_dynamic = false);
 
   inline size_t size() const { return size_; }
   inline size_t capacity() const { return capacity_; }
 
-  // For a replacement producer, pass the value it represents in a static graph clone.
-  NDObject *Insert(NDObject *pos, NDObject *object, NDObject *origin = nullptr);
+  NDObject *Insert(NDObject *pos, NDObject *object);
   void Erase(NDObject *object);
   void RemoveEdge(NDObject *pred, NDObject *user);
   NDObject *Move(NDObject *pos, NDObject *object);
@@ -133,9 +122,6 @@ class BasicBlock : public ObjectList {
   }
 
   GraphTracker *Tracker() { return tracker_; }
-  void RecordCloneAlias(NDObject *origin, NDObject *alias) {
-    if (clone_aliases_) clone_aliases_->push_back({origin, alias});
-  }
 
   std::vector<NDObject *> dels_;
   std::vector<NDObject *> news_;
@@ -147,7 +133,6 @@ class BasicBlock : public ObjectList {
 
   std::vector<Edge> edges_;
   GraphTracker *tracker_;
-  CloneAliases *clone_aliases_;
 };
 
 // ------ Introducing Pass--------
@@ -234,8 +219,6 @@ void AxpyFusion(BasicBlock &bb);
 /// @brief Fuse supported C310 pointwise subgraphs and their input broadcasts into a JIT Custom op.
 /// The pass is gated by the default-off Config VF fusion switch.
 void VfFusion(BasicBlock &bb);
-
-// Resolve candidate VF input broadcasts against the normalized iteration domain.
 void FoldVfBroadcastInputs(std::vector<NDObject *> &objects);
 
 /// @brief Optimize memory transfer operations, especially from UB (Unified Buffer) to GM (Global Memory), by
@@ -255,13 +238,13 @@ class PassOptimizer {
  public:
   PassOptimizer() = default;
   virtual ~PassOptimizer() {}
-  void Run(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng, GraphTracker *tracker,
-           CloneAliases *aliases = nullptr) {
-    auto bb = BasicBlock(objects, tracker, false, aliases);
+  void Run(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng, GraphTracker *tracker) {
+    auto bb = BasicBlock(objects, tracker);
     RunPass(bb, false);
     bb.Export(objects);
-    mng.insert(mng.end(), bb.news_.begin(), bb.news_.end());
-    if (aliases) std::sort(aliases->begin(), aliases->end());
+    if (!bb.news_.empty()) {
+      mng.insert(mng.end(), bb.news_.begin(), bb.news_.end());
+    }
   }
   void RunD(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng, GraphTracker *tracker) {
     auto bb = BasicBlock(objects, tracker, true);

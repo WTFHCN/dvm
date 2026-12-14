@@ -2356,7 +2356,7 @@ bool VKernelS::NormBuild() {
     if (!Normalize(true)) {
       return false;
     }
-    Optimize<false>(objects_, adopt_ops_, &clone_aliases_);
+    Optimize<false>(objects_, adopt_ops_, &static_rewrites_);
     StaticInit(objects_);
     SchInit(objects_);
   }
@@ -2364,26 +2364,44 @@ bool VKernelS::NormBuild() {
   return true;
 }
 
-static void BindCloneAliases(NDObject *op, NDObject *clone, CloneHelper &helper, const pass::CloneAliases &aliases) {
-  // A later pass can replace an earlier result, e.g. Mul -> Custom -> Copy.
-  auto it = std::lower_bound(aliases.begin(), aliases.end(), pass::CloneAlias{op, nullptr});
-  for (; it != aliases.end() && it->origin == op; ++it) {
-    helper.SetClone(it->replacement, clone);
-    BindCloneAliases(it->replacement, clone, helper, aliases);
+// Static passes rewrite inputs in place, but Clone replays the original build
+// order. Resolve pass-created producers through the first value of each
+// rewritten slot, even if several passes have since replaced that value.
+class BuildCloneHelper final : public CloneHelper {
+ public:
+  BuildCloneHelper(CloneHelper &helper, const GraphTracker &rewrites, const std::vector<NDObject *> &adopted)
+      : helper_(helper) {
+    if (rewrites.Empty()) return;
+    for (auto *op : adopted) {
+      origins_.emplace(op, nullptr);
+    }
+    for (const auto &record : rewrites.Records()) {
+      auto it = origins_.find(*record.addr);
+      if (it != origins_.end() && !it->second && !origins_.count(record.origin)) {
+        it->second = record.origin;
+      }
+    }
   }
-}
 
-NDObject *VKernelS::CloneBuildOp(NDObject *op, CloneHelper &helper) const {
-  auto *clone = op->CloneUpdate(helper);
-  BindCloneAliases(op, clone, helper, clone_aliases_);
-  return clone;
-}
+  NDObject *GetClone(NDObject *op) override {
+    auto it = origins_.find(op);
+    return helper_.GetClone(it != origins_.end() && it->second ? it->second : op);
+  }
+  IntArrayRef *GetClone(IntArrayRef *shape) override { return helper_.GetClone(shape); }
+  ScalarRef *GetClone(ScalarRef *scalar) override { return helper_.GetClone(scalar); }
+  void SetClone(NDObject *op, NDObject *clone) override { helper_.SetClone(op, clone); }
+
+ private:
+  CloneHelper &helper_;
+  std::unordered_map<NDObject *, NDObject *> origins_;
+};
 
 void VKernelS::Clone(VKernel *base, CloneHelper &helper) {
   auto k = static_cast<VKernelS *>(base);
+  BuildCloneHelper cloner(helper, k->static_rewrites_, k->adopt_ops_);
   tiles_ = k->tiles_;
   for (auto op : k->build_ops_) {
-    Append(k->CloneBuildOp(op, helper));
+    Append(op->CloneUpdate(cloner));
   }
 }
 
@@ -2486,13 +2504,14 @@ void _SpecVector::Append(NDObject *obj) {
 
 void _SpecVector::Clone(VKernel *base, CloneHelper &helper) {
   auto k = static_cast<_SpecVector *>(base);
+  BuildCloneHelper cloner(helper, k->static_rewrites_, k->adopt_ops_);
   for (size_t i = 0; i < k->build_ops_.size(); ++i) {
     auto op = k->build_ops_[i];
     if (op->IsSimd() && k->stage_ids_[i] != last_stage_) {
       ASSERT(k->stage_ids_[i] == last_stage_ + 1);
       Next();
     }
-    Append(k->CloneBuildOp(op, helper));
+    Append(op->CloneUpdate(cloner));
   }
 }
 
@@ -2564,7 +2583,7 @@ uint64_t SpecVector<dyn_shape>::CodeGen() {
     if (!Normalize(true)) {
       return FallCodeGen();
     }
-    Optimize<false>(objects_, adopt_ops_, &clone_aliases_);
+    Optimize<false>(objects_, adopt_ops_, &static_rewrites_);
     StaticInit(objects_);
     BuildDomain();
     PrepareTiling();

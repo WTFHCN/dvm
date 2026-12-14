@@ -628,9 +628,9 @@ def test_extra_io():
     out = t.mul(sub, d)
     add_expect = inputs_np[0] + inputs_np[1]
     sub_expect = add_expect - inputs_np[2]
-    t.store_expect(add, add_expect)
+    sum_out = t.store_expect(add, add_expect)
     t.store_expect(sub, sub_expect)
-    t.store_expect(out, sub_expect * inputs_np[3])
+    product_out = t.store_expect(out, sub_expect * inputs_np[3])
 
     t.codegen()
     dump = t.dump()
@@ -639,6 +639,17 @@ def test_extra_io():
     assert dump.count("ExtOut") == 2
     assert all(op not in dump for op in ("Add", "Sub", "Mul"))
     assert t.run_check()
+
+    # Clone both the primary result and an ExtOut after the static VF rewrite.
+    clone = Tester()
+    clone.set_passes("VfFusion")
+    a2, b2, c2, d2, sum2, product2 = clone.clone(t, [a, b, c, d, sum_out, product_out])
+    for handle, data in zip((a2, b2, c2, d2), inputs_np):
+        clone.input(handle, data + 1)
+    clone.run()
+    expected = (inputs_np[0] + 1) + (inputs_np[1] + 1)
+    assert clone.check(sum2, expected)
+    assert clone.check(product2, (expected - (inputs_np[2] + 1)) * (inputs_np[3] + 1))
 
 
 @arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
@@ -689,6 +700,7 @@ def test_broadcast_chain(shape):
     t.codegen()
     dump = t.dump()
 
+    assert "Broadcast" not in dump
     assert dump.count("Custom") == 1
     assert all(op not in dump for op in ("Abs", "Add", "Sub", "Mul", "Maximum", "Minimum"))
     assert t.run_check()
@@ -739,6 +751,7 @@ def test_broadcast_regions(shape):
     t.codegen()
     dump = t.dump()
 
+    assert "Broadcast" not in dump
     assert dump.count("Custom") == 3
     assert all(op not in dump for op in ("Abs", "Add", "Sub", "Mul", "Maximum", "Minimum"))
     assert t.run_check()
@@ -785,6 +798,7 @@ def test_broadcast_select():
     t.codegen()
     dump = t.dump()
 
+    assert "Broadcast" not in dump
     assert dump.count("Custom") == 2
     assert dump.count("ExtOut") == 2
     assert t.run_check()
@@ -810,7 +824,10 @@ def test_dynamic_broadcast_operand():
         kernel.input(scale, scale_np)
         kernel.run()
         assert kernel.check(out, x_np * scale_np)
-        assert "Custom." in kernel.das()
+        das = kernel.das()
+        assert "Custom." in das
+        # A partial broadcast of the outer axes still needs materialization.
+        assert ("Broadcast" in das) == (scale_dims == (1, 5, 1))
 
     dims = (3, 5, 73)
     handles = [x, scale, shape, out]
@@ -833,6 +850,7 @@ def test_shared_broadcast_output():
     t.store_expect(expanded, np.broadcast_to(scale, x.shape))
     t.store_expect(t.abs(t.mul(t.load(x), expanded)), np.abs(x * scale))
     assert t.run_check()
+    assert t.dump().count("Broadcast") == 1
     assert "Custom" in t.dump()
 
 
@@ -876,6 +894,8 @@ def test_broadcast_payload_limit():
     # Keep three groups of five row scalars in one tile to exercise UB padding.
     t.tile(2, 2, 1)
     assert t.run_check()
+    # Six inputs, one output, count and four row fields leave three strides.
+    assert t.dump().count("Broadcast") == 2
     assert t.dump().count("Custom") == 1
 
 
