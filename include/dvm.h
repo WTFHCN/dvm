@@ -814,6 +814,7 @@ class DVM_API Config {
   virtual Config &UnsetLazyTuner() = 0;
   virtual Config &SetVfFusion(int mode = 1) = 0;
   virtual Config &UnsetVfFusion() = 0;
+  virtual Config &SetCubeHf32(bool enable = true) = 0;
 };
 
 /* DEPRECATED: for backward compatibility */

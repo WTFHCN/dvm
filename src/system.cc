@@ -930,5 +930,10 @@ Config &System::UnsetVfFusion() {
   return *this;
 }
 
+Config &System::SetCubeHf32(bool enable) {
+  hf32_ = enable;
+  return *this;
+}
+
 System g_system;
 }  // namespace dvm

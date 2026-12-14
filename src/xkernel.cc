@@ -85,7 +85,7 @@ uint8_t *CubeKernel::DoCodeGen(uint8_t *code_ptr, uint64_t core_limit) {
   cube_op_->CodeGen(cube_code, tuner_);
   static_cast<NDAccess *>(cube_op_->lhs_)->addr_.Update(&cube_code->gm_a);
   static_cast<NDAccess *>(cube_op_->rhs_)->addr_.Update(&cube_code->gm_b);
-  if (cube_code->flags & V_CUBE_FLAG_WITH_BIAS) {
+  if (V_CUBE_BIAS_TYPE(cube_code->flags) != vCubeOp::NONE) {
     static_cast<NDAccess *>(cube_op_->bias_)->addr_.Update(&cube_code->gm_bias);
   }
   if (cube_code->flags & V_CUBE_FLAG_GROUPED_LIST) {

@@ -178,6 +178,7 @@ class System : public Config {
   Config &UnsetLazyTuner() override;
   Config &SetVfFusion(int mode) override;
   Config &UnsetVfFusion() override;
+  Config &SetCubeHf32(bool enable) override;
 
   // hardware config
   AiCoreArch Arch() const { return arch_; }
@@ -200,6 +201,7 @@ class System : public Config {
   uint32_t BtSize() const { return bt_size_; }
   void SetCubeStoreType(CubeStoreType type) { cube_store_type_ = type; }
   CubeStoreType GetCubeStoreType() { return cube_store_type_; }
+  bool Hf32() const { return hf32_; }
 
   // features config
 
@@ -248,6 +250,7 @@ class System : public Config {
   uint32_t bt_size_;
   SocType soc_name_{kSocUnknow};
   bool inited_{false};
+  bool hf32_{false};
   CubeStoreType cube_store_type_{kCubeStoreGM};
   void *renamed_bin_{nullptr};
   void *simt_bin_{nullptr};

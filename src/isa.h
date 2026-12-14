@@ -2017,8 +2017,8 @@ struct vStoreAG {
 #define V_CUBE_FLAG_PINGPONG_STORE (1ul << 7)
 #define V_CUBE_FLAG_OUT_FP32 (1ul << 8)
 #define V_CUBE_FLAG_ATOMIC_ADD (1ul << 9)
-#define V_CUBE_FLAG_WITH_BIAS (1ul << 10)
-#define V_CUBE_FLAG_BIAS_FP32 (1ul << 11)
+#define V_CUBE_FLAG_BIAS_TYPE_OFFSET 10
+#define V_CUBE_FLAG_BIAS_TYPE_MASK 0x3ul
 #define V_CUBE_FLAG_PEER_STORE (1ul << 12)
 #define V_CUBE_FLAG_GROUPED_LIST (1ul << 13)
 #define V_CUBE_FLAG_GROUP_K (1ul << 14)
@@ -2028,7 +2028,10 @@ struct vStoreAG {
 #define V_CUBE_FLAG_PIPELINE (1ul << 19)
 #define V_CUBE_FLAG_INPUT_A_NZ (1ul << 20)
 #define V_CUBE_FLAG_INPUT_B_NZ (1ul << 21)
+#define V_CUBE_FLAG_HF32 (1ul << 23)
 #define V_CUBE_FLAG_DTYPE_OFFSET 30  // [30, 31]
+
+#define V_CUBE_BIAS_TYPE(flags) (((flags) >> V_CUBE_FLAG_BIAS_TYPE_OFFSET) & V_CUBE_FLAG_BIAS_TYPE_MASK)
 
 #define V_CUBE_SWIZ_VISIT_nZ 0
 #define V_CUBE_SWIZ_VISIT_zN 1
@@ -2044,7 +2047,7 @@ struct vStoreAG {
 #define V_CUBE_BCAST_C1_BITS 24
 
 struct vCubeOp {
-  enum { FP16, BF16 };
+  enum { NONE = 0, FP16 = 1, BF16 = 2, FP32 = 3, END };
   union {
     uint64_t gm_c;
     uint64_t ub_c;

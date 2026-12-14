@@ -1409,6 +1409,8 @@ class DisAssembler {
   }
 
   void DasCubeBody(vCubeOp *op, const std::string &indent) {
+    constexpr const char *kCubeDtypeNames[vCubeOp::END] = {"", "fp16", "bf16", "fp32"};
+    const auto dtype = (op->flags >> V_CUBE_FLAG_DTYPE_OFFSET) & V_CUBE_FLAG_BIAS_TYPE_MASK;
     oss << indent << "MatMul." << op->m_real << "x" << op->k_real << "x" << op->n_real << " "
         << reinterpret_cast<void *>(op->gm_c) << " " << reinterpret_cast<void *>(op->gm_a) << " "
         << reinterpret_cast<void *>(op->gm_b);
@@ -1424,9 +1426,14 @@ class DisAssembler {
     oss << ", ";
     DumpVal("trans_b", bool(op->flags & V_CUBE_FLAG_TRANS_B), oss);
     oss << ", ";
+    oss << "dtype(" << kCubeDtypeNames[dtype] << "), ";
     DumpVal("input_a_nz", bool(op->flags & V_CUBE_FLAG_INPUT_A_NZ), oss);
     oss << ", ";
     DumpVal("input_b_nz", bool(op->flags & V_CUBE_FLAG_INPUT_B_NZ), oss);
+    if (op->flags & V_CUBE_FLAG_HF32) {
+      oss << ", ";
+      DumpVal("hf32", "", oss);
+    }
     oss << ", ";
     DumpVal("swizzle", op->swizzle, oss);
     oss << ", ";
@@ -1441,13 +1448,11 @@ class DisAssembler {
       DumpVal("group_list_size", op->group_list_size, oss);
     }
 
-    if (op->flags & V_CUBE_FLAG_WITH_BIAS) {
+    if (const auto bias_type = V_CUBE_BIAS_TYPE(op->flags); bias_type != vCubeOp::NONE) {
       oss << ", ";
       DumpVal("gm_bias", reinterpret_cast<void *>(op->gm_bias), oss);
-      if (op->flags & V_CUBE_FLAG_BIAS_FP32) {
-        oss << ", ";
-        DumpVal("bias_fp32", "", oss);
-      }
+      oss << ", ";
+      DumpVal(std::string("bias_") + kCubeDtypeNames[bias_type], "", oss);
     }
   }
 

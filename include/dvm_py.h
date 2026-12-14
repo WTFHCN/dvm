@@ -268,6 +268,7 @@ class DVM_API KernelPy {
     }
   }
   static void SetVfFusion(int mode) { Config::Instance().SetVfFusion(mode); }
+  static void SetCubeHf32(bool enable) { Config::Instance().SetCubeHf32(enable); }
 
   static constexpr int K_VEC = KernelType::kVector;
   static constexpr int K_CUBE = KernelType::kCube;
@@ -436,7 +437,8 @@ static inline void RegDvmPy(const py::module &m) {
     .def_static("set_deterministic", &KernelPy::SetDeterm, "set deterministic")
     .def_static("set_online_tuning", &KernelPy::SetOnlineTuning, "set online tuning")
     .def_static("set_vf_fusion", &KernelPy::SetVfFusion,
-                "set C310 VF fusion mode: 0 disables; 1 validates shapes; 2 assumes equal shapes", py::arg("mode"));
+                "set C310 VF fusion mode: 0 disables; 1 validates shapes; 2 assumes equal shapes", py::arg("mode"))
+    .def_static("set_hf32", &KernelPy::SetCubeHf32, "set C310 FP32 MatMul HF32 mode", py::arg("enable"));
 }
 }  // namespace dvm
 #endif  // _DVM_PY_API_H_

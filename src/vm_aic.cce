@@ -324,7 +324,7 @@ class MatMul {
     copy_cbuf_to_bt(
       dst,                                      // dst
       src,                                      // src
-      (flags & V_CUBE_FLAG_BIAS_FP32) ? 0 : 1,  // convControl
+      V_CUBE_BIAS_TYPE(flags) != vCubeOp::FP32,  // convControl
       1,                                        // nBurst
       CeilDiv(n_actual * BiasTypeSize(), 64UL),   // lenBurst
       0,                                        // srcGap
@@ -430,7 +430,7 @@ class MatMul {
   }
 
   __force_inline__ __aicore__ uint64_t BiasTypeSize() {
-    return (flags & V_CUBE_FLAG_BIAS_FP32) ? sizeof(float) : sizeof(half);
+    return (V_CUBE_BIAS_TYPE(flags) == vCubeOp::FP32) ? sizeof(float) : sizeof(half);
   }
 
   // Compute global memory offset of matrix A and B based on batch idx of matrix C
@@ -529,7 +529,7 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
         mat.LoadB(l1b, mat.gm_b + offset_b, mat.shuffle_k, nidx, mat.k_actual, n_actual);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id + 2);
       }
-      if (mat.flags & V_CUBE_FLAG_WITH_BIAS) {
+      if (V_CUBE_BIAS_TYPE(mat.flags) != vCubeOp::NONE) {
         wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID4);
         if (nidx != visit.LastN()) {
           mat.LoadBias(bias_l1, mat.gm_bias + mat.BiasTypeSize() * nidx * mat.n0, n_actual);
@@ -629,7 +629,7 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
         if (k == mat.k_loop - 1 && k_part_idx == k_part_loop - 1) {
           unit_flag = 0b11;  // allow reading from L0C
         }
-        if ((mat.flags & V_CUBE_FLAG_WITH_BIAS) && init_c) {
+        if ((V_CUBE_BIAS_TYPE(mat.flags) != vCubeOp::NONE) && init_c) {
           wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID5);
           if (nidx != visit.LastN()) {
             mat.LoadBt(BIAS_ADDR, bias_l1, n_actual);

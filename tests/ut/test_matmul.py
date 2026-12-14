@@ -43,12 +43,17 @@ def test_matmul_basic():
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('trans', [[False, False], [False, True], [True, False], [True, True]])
-def test_matmul(trans):
+@pytest.mark.parametrize('dtype', [
+    'float16',
+    pytest.param('float32', marks=pytest.mark.skipif(dvm.Device.arch() != 'AscendC310',
+                                                      reason="FP32 MatMul requires C310")),
+])
+def test_matmul(trans, dtype):
     t = Tester("mix")
-    g0 = np.random.normal(0, 0.1, [1024, 1024]).astype(np.float16)
-    g1 = np.random.normal(0, 0.1, [1024, 1024]).astype(np.float16)
+    g0 = np.random.normal(0, 0.1, [1024, 1024]).astype(dtype)
+    g1 = np.random.normal(0, 0.1, [1024, 1024]).astype(dtype)
     expect = np.matmul((g0 if not trans[0] else g0.T).astype(np.float32),
-                       (g1 if not trans[1] else g1.T).astype(np.float32)).astype(np.float16)
+                       (g1 if not trans[1] else g1.T).astype(np.float32)).astype(dtype)
     a = t.load(g0)
     b = t.load(g1)
     c = t.matmul(a, b, trans[0], trans[1])
@@ -122,10 +127,15 @@ def test_batchmatmul(shape_a, shape_b):
     [[768, 1024], [1024, 10240]],
     [[4, 10, 1, 256], [256, 256]],
 ])
-def test_matmul_post_fusion(shape_a, shape_b):
+@pytest.mark.parametrize('dtype', [
+    'float16',
+    pytest.param('float32', marks=pytest.mark.skipif(dvm.Device.arch() != 'AscendC310',
+                                                      reason="FP32 MatMul requires C310")),
+])
+def test_matmul_post_fusion(shape_a, shape_b, dtype):
     t = Tester("mix")
-    ax = np.random.normal(0, 0.1, shape_a).astype(np.float16)
-    bx = np.random.normal(0, 0.1, shape_b).astype(np.float16)
+    ax = np.random.normal(0, 0.1, shape_a).astype(dtype)
+    bx = np.random.normal(0, 0.1, shape_b).astype(dtype)
     np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32))
     zx = np.random.normal(0, 0.1, np_c.shape).astype(np.float32)
     a = t.load(ax)
