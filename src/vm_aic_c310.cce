@@ -17,7 +17,6 @@
 #define __VM_ARCH__ 310
 #include "vm_aic.h"
 
-
 template <typename T>
 __aicore_inline__ QuantMode_t GetQuantMode() {
   QuantMode_t type;
@@ -138,21 +137,18 @@ class MatMul {
 
   __force_inline__ __aicore__ void LoadL0A(__ca__ T *__restrict__ dst,
                                            __cbuf__ T *__restrict__ src,
-                                           uint64_t total_k,
                                            uint64_t k_part_idx,
                                            uint64_t k_round,
                                            uint64_t k0_round,
                                            uint64_t m_actual) {
     // load L1 to L0A: zN -> zN (Notice: This is DIFFERENT from c220)
     uint64_t m_round = RoundUp(m_actual, BLOCK_SIZE);
-    constexpr uint64_t fractal_size = BLOCK_SIZE * BLOCK_SIZE;
-    // total fractal : (k0_round / BLOCK_SIZE) * (m_round / BLOCK_SIZE)
     if (flags & V_CUBE_FLAG_TRANS_A) {
       load_cbuf_to_ca(
         dst,                                            // dst addr
         src,                                            // src addr
         k_part_idx * k0_part_len / BLOCK_SIZE,          // m start position (unit: fractal)
-        0,                                              // k start position (uint: fractal)
+        0,                                              // k start position (unit: fractal)
         k0_round / BLOCK_SIZE,                          // m step (num of fractal along m-axis)
         m_round / BLOCK_SIZE,                           // k step (num of fractal along k-axis)
         k_round / BLOCK_SIZE,                           // src stride
@@ -160,7 +156,6 @@ class MatMul {
         true                                            // transpose
       );
     } else {
-      // total fractal: (m_round / BLOCK_SIZE) * (k0_round / BLOCK_SIZE)
       load_cbuf_to_ca(
         dst,                                            // dst addr
         src,                                            // src addr
@@ -177,14 +172,12 @@ class MatMul {
 
   __force_inline__ __aicore__ void LoadL0B(__cb__ T *__restrict__ dst,
                                            __cbuf__ T *__restrict__ src,
-                                           uint64_t total_k,
                                            uint64_t k_part_idx,
                                            uint64_t k_round,
                                            uint64_t k0_round,
                                            uint64_t n_actual) {
-    // load L1 to L0A: zN -> nZ
+    // load L1 to L0B: zN -> nZ
     uint64_t n_round = RoundUp(n_actual, BLOCK_SIZE);
-    // total fractal: (n_round / BLOCK_SIZE) * (k0_round / BLOCK_SIZE)
     if (flags & V_CUBE_FLAG_TRANS_B) {
       load_cbuf_to_cb(
         dst,                                             // dst addr
@@ -198,12 +191,11 @@ class MatMul {
         false                                            // transpose
       );
     } else {
-      // total fractal: (k0_round / BLOCK_SIZE) * (n_round / BLOCK_SIZE)
       load_cbuf_to_cb(
         dst,                                              // dst addr
         src,                                              // src addr
         k_part_idx * k0_part_len / BLOCK_SIZE,            // m start position (unit: fractal)
-        0,                                                // k start position (uint: fractal)
+        0,                                                // k start position (unit: fractal)
         k0_round / BLOCK_SIZE,                            // m step (num of fractal along m-axis)
         n_round / BLOCK_SIZE,                             // k step (num of fractal along k-axis)
         k_round / BLOCK_SIZE,                             // src stride
@@ -463,8 +455,8 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
 
         wait_flag(PIPE_MTE2, PIPE_MTE1, event_id);
         wait_flag(PIPE_MTE2, PIPE_MTE1, event_id + 2);
-        mat.LoadL0A(l0a, l1a, 1, 0, BLOCK_SIZE, BLOCK_SIZE, m_actual);
-        mat.LoadL0B(l0b, l1a, 1, 0, BLOCK_SIZE, BLOCK_SIZE, n_actual);
+        mat.LoadL0A(l0a, l1a, 0, BLOCK_SIZE, BLOCK_SIZE, m_actual);
+        mat.LoadL0B(l0b, l1a, 0, BLOCK_SIZE, BLOCK_SIZE, n_actual);
         set_flag(PIPE_MTE1, PIPE_MTE2, event_id);
         set_flag(PIPE_MTE1, PIPE_MTE2, event_id + 2);
 
@@ -542,14 +534,14 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
           wait_flag(PIPE_MTE2, PIPE_MTE1, event_id);
         }
         wait_flag(PIPE_M, PIPE_MTE1, mte1_mad_event_id);
-        mat.LoadL0A(l0a, l1a, k_part_loop, k_part_idx, k_round, k0_round, m_actual);
+        mat.LoadL0A(l0a, l1a, k_part_idx, k_round, k0_round, m_actual);
         if (k_part_idx == k_part_loop - 1) {
           set_flag(PIPE_MTE1, PIPE_MTE2, event_id);
         }
         if (k_part_idx == 0) {
           wait_flag(PIPE_MTE2, PIPE_MTE1, event_id + 2);
         }
-        mat.LoadL0B(l0b, l1b, k_part_loop, k_part_idx, k_round, k0_round, n_actual);
+        mat.LoadL0B(l0b, l1b, k_part_idx, k_round, k0_round, n_actual);
         if (k_part_idx == k_part_loop - 1) {
           set_flag(PIPE_MTE1, PIPE_MTE2, event_id + 2);
         }
