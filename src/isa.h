@@ -2056,6 +2056,7 @@ struct vStoreAG {
 #define V_CUBE_FLAG_PIPELINE (1ul << 19)
 #define V_CUBE_FLAG_INPUT_A_NZ (1ul << 20)
 #define V_CUBE_FLAG_INPUT_B_NZ (1ul << 21)
+#define V_CUBE_FLAG_BIAS_BF16 (1ul << 22)
 #define V_CUBE_FLAG_DTYPE_OFFSET 30  // [30, 31]
 
 #define V_CUBE_SWIZ_VISIT_nZ 0
@@ -2072,7 +2073,7 @@ struct vStoreAG {
 #define V_CUBE_BCAST_C1_BITS 24
 
 struct vCubeOp {
-  enum { FP16, BF16 };
+  enum { FP16, BF16, FP32 };
   union {
     uint64_t gm_c;
     uint64_t ub_c;

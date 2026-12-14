@@ -42,6 +42,53 @@ def test_matmul_basic():
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
+@pytest.mark.parametrize('trans_a, trans_b', [(False, False), (False, True), (True, False), (True, True)])
+@pytest.mark.skipif(dvm.Device.arch() != 'AscendC310', reason="FP32 MatMul requires C310")
+@pytest.mark.parametrize('bias_type', ['float16', 'bfloat16', 'float32'])
+def test_matmul_fp32(trans_a, trans_b, bias_type):
+    rng = np.random.default_rng(1)
+    m, k, n = 513, 2049, 1025
+    a = rng.standard_normal((m, k), dtype=np.float32) * 0.03
+    b = rng.standard_normal((k, n), dtype=np.float32) * 0.03
+    # Exactly representable in all three bias types.
+    bias = rng.integers(-64, 65, size=n).astype(np.float32) / 128
+    if bias_type == 'float16':
+        bias = bias.astype(np.float16)
+    t = Tester("mix")
+    x = t.load(a.T.copy() if trans_a else a)
+    y = t.load(b.T.copy() if trans_b else b)
+    c = t.matmul(x, y, trans_a, trans_b, t.load(bias, bias_type))
+    assert c.dtype() == dvm.float32
+    t.store_expect(c, a @ b + bias)
+    assert t.run_check()
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
+@pytest.mark.skipif(dvm.Device.arch() != 'AscendC310', reason="FP32 MatMul requires C310")
+@pytest.mark.parametrize('mode, shape_a, n', [
+    ('mix', (4096, 2048), 640),
+    ('mix', (4096, 2048), 104),
+    ('mix', (4096, 104), 2048),
+    ('mix', (1024, 4096), 4096),
+    ('mix', (128, 4096), 11008),
+    ('mix:dyn', (2, 513, 2049), 4097),
+])
+def test_matmul_fp32_post_fusion(mode, shape_a, n):
+    rng = np.random.default_rng(2)
+    a = rng.standard_normal(shape_a, dtype=np.float32) * 0.03
+    b = rng.standard_normal((shape_a[-1], n), dtype=np.float32) * 0.03
+    residual = rng.standard_normal((*shape_a[:-1], n), dtype=np.float32)
+
+    t = Tester(mode)
+    c = t.matmul(t.load(a), t.load(b), False, False)
+    out = t.abs(t.add(c, t.load(residual)))
+    t.store_expect(out, np.abs(a @ b + residual))
+    assert t.run_check()
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
 @pytest.mark.parametrize('trans', [[False, False], [False, True], [True, False], [True, True]])
 def test_matmul(trans):
     t = Tester("mix")

@@ -8,7 +8,7 @@
 
 - 支持的数据类型：int32、float16、float32、bool、bfloat16。
 - `reduce(sum)` 输入必须为 float32（代码中对非 float32 直接返回空结果）。
-- `matmul` 输入仅支持 float16/bfloat16；bias 仅支持 float16/float32；输出可配置为 float32。
+- `matmul` 的两个输入必须同类型，支持 float16 和 bfloat16，输出类型与输入一致。C310 上的 float32 输入为实验特性，使用 FP32 乘加，支持 float16、bfloat16 或 float32 的 bias。
 - 在 A2 框架约束下，部分算子暂不支持 bfloat16，需要先 cast 成 float32 再计算。
 
 ### 仿真模拟

@@ -1261,6 +1261,9 @@ class DisAssembler {
     oss << ", ";
     DumpVal("trans_b", bool(op->flags & V_CUBE_FLAG_TRANS_B), oss);
     oss << ", ";
+    if ((op->flags >> V_CUBE_FLAG_DTYPE_OFFSET) == vCubeOp::FP32) {
+      oss << "dtype(fp32), ";
+    }
     DumpVal("input_a_nz", bool(op->flags & V_CUBE_FLAG_INPUT_A_NZ), oss);
     oss << ", ";
     DumpVal("input_b_nz", bool(op->flags & V_CUBE_FLAG_INPUT_B_NZ), oss);
@@ -1284,6 +1287,9 @@ class DisAssembler {
       if (op->flags & V_CUBE_FLAG_BIAS_FP32) {
         oss << ", ";
         DumpVal("bias_fp32", "", oss);
+      } else if (op->flags & V_CUBE_FLAG_BIAS_BF16) {
+        oss << ", ";
+        DumpVal("bias_bf16", "", oss);
       }
     }
   }

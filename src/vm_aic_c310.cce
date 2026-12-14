@@ -31,9 +31,22 @@ __aicore_inline__ QuantMode_t GetQuantMode() {
   return type;
 }
 
+inline constexpr uint64_t HF32_MODE_BIT = 46;
+
+template <typename BiasT>
+__aicore_inline__ void LoadBt(__cbuf__ void *__restrict__ src, uint64_t n_actual) {
+  // BT transfers cover complete 16-element bias blocks, including the tail.
+  const uint64_t blocks = RoundUp(n_actual, BLOCK_SIZE) * sizeof(BiasT) / 32;
+  constexpr bool convert = !std::is_same<BiasT, float>::value;
+  copy_cbuf_to_bt(BIAS_ADDR, reinterpret_cast<__cbuf__ BiasT *>(src), convert, 1, blocks, 0, 0);
+}
 
 template <typename T>
 class MatMul {
+  // A fractal has 16 rows of 32 bytes, with eight FP32 elements per row.
+  static constexpr uint64_t C0 = 32 / sizeof(T);
+  static constexpr uint64_t L0_ELEMENTS = L0_PINGPONG_BUFFER_SIZE / sizeof(T);
+
  public:
   __aicore__ MatMul(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx) {
     gm_a = reinterpret_cast<__gm__ T *>(op->gm_a) + op->offset_a;
@@ -53,7 +66,7 @@ class MatMul {
     n0 = op->n0;
     k0 = op->k0;
     flags = op->flags;
-    k0_part_len = min(L0_PINGPONG_BUFFER_LEN / max(m0, n0) / 16 * 16, k0);
+    k0_part_len = min(L0_ELEMENTS / max(m0, n0) / BLOCK_SIZE * BLOCK_SIZE, k0);
     m_loop = op->m_loop;
     n_loop = op->n_loop;
     k_loop = op->k_loop;
@@ -154,7 +167,7 @@ class MatMul {
         k_part_idx * k0_part_len / BLOCK_SIZE,          // m start position (unit: fractal)
         0,                                              // k start position (uint: fractal)
         k0_round / BLOCK_SIZE,                          // m step (num of fractal along m-axis)
-        m_round / BLOCK_SIZE,                           // k step (num of fractal along k-axis)
+        m_round / C0,                                   // k step (num of fractal along k-axis)
         k_round / BLOCK_SIZE,                           // src stride
         m_round / BLOCK_SIZE,                           // dst stride
         true                                            // transpose
@@ -165,9 +178,9 @@ class MatMul {
         dst,                                            // dst addr
         src,                                            // src addr
         0,                                              // m start position (unit: fractal)
-        k_part_idx * k0_part_len / BLOCK_SIZE,          // k start position (uint: fractal)
+        k_part_idx * k0_part_len / C0,                  // k start position (unit: fractal)
         m_round / BLOCK_SIZE,                           // m step (num of fractal along m-axis)
-        k0_round / BLOCK_SIZE,                          // k step (num of fractal along k-axis)
+        k0_round / C0,                                  // k step (num of fractal along k-axis)
         m_round / BLOCK_SIZE,                           // src stride
         m_round / BLOCK_SIZE,                           // dst stride
         false                                           // transpose
@@ -190,9 +203,9 @@ class MatMul {
         dst,                                             // dst addr
         src,                                             // src addr
         0,                                               // m start position (unit: fractal)
-        k_part_idx * k0_part_len / BLOCK_SIZE,           // k start position (uint: fractal)
+        k_part_idx * k0_part_len / C0,                   // k start position (unit: fractal)
         n_round / BLOCK_SIZE,                            // m step (num of fractal along m-axis)
-        k0_round / BLOCK_SIZE,                           // k step (num of fractal along k-axis)
+        k0_round / C0,                                   // k step (num of fractal along k-axis)
         n_round / BLOCK_SIZE,                            // src stride
         n_round / BLOCK_SIZE,                            // dst stride
         false                                            // transpose
@@ -205,7 +218,7 @@ class MatMul {
         k_part_idx * k0_part_len / BLOCK_SIZE,            // m start position (unit: fractal)
         0,                                                // k start position (uint: fractal)
         k0_round / BLOCK_SIZE,                            // m step (num of fractal along m-axis)
-        n_round / BLOCK_SIZE,                             // k step (num of fractal along k-axis)
+        n_round / C0,                                     // k step (num of fractal along k-axis)
         k_round / BLOCK_SIZE,                             // src stride
         n_round / BLOCK_SIZE,                             // dst stride
         true                                              // transpose
@@ -252,19 +265,6 @@ class MatMul {
                              0,                          // l2 cache ctl
                              0,                          // burst src stride
                              0                           // burst dst stride
-    );
-  }
-
-  template <typename G>
-  __force_inline__ __aicore__ void LoadBt(uint64_t dst, __cbuf__ G *__restrict__ src, uint64_t n_actual,
-                                          bool conv_control) {
-    copy_cbuf_to_bt(dst,                                       // dst
-                    src,                                       // src
-                    conv_control,                              // convControl
-                    1,                                         // nBurst
-                    CeilDiv(n_actual * BiasTypeSize(), 32UL),  // lenBurst
-                    0,                                         // srcGap
-                    0                                          // dstGap
     );
   }
 
@@ -455,7 +455,7 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
         auto event_id = mat.flags & V_PINGPONG_FLAG_EVENT ? EVENT_ID0 : EVENT_ID1;
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id);
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id + 2);
-        create_cbuf_matrix(l1a, (L1_PINGPONG_BUFFER_SIZE >> 5) << 16 | 1, T(0));
+        create_cbuf_matrix(reinterpret_cast<__cbuf__ half *>(l1a), (L1_PINGPONG_BUFFER_SIZE >> 5) << 16 | 1, half(0));
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id + 2);
 
@@ -567,9 +567,11 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
           wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID5);
           if (nidx != visit.LastN()) {
             if (mat.flags & V_CUBE_FLAG_BIAS_FP32) {
-              mat.LoadBt(BIAS_ADDR, reinterpret_cast<__cbuf__ float *>(bias_l1), n_actual, false);
+              LoadBt<float>(bias_l1, n_actual);
+            } else if (mat.flags & V_CUBE_FLAG_BIAS_BF16) {
+              LoadBt<bfloat16_t>(bias_l1, n_actual);
             } else {
-              mat.LoadBt(BIAS_ADDR, reinterpret_cast<__cbuf__ T *>(bias_l1), n_actual, true);
+              LoadBt<half>(bias_l1, n_actual);
             }
           }
           set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID4);  // bias ready, mte2 can begin move A/B or scale
@@ -674,6 +676,10 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
           break;
         case vCubeOp::BF16:
           CutMKN<bfloat16_t>(op, blockidx, blocknum, tile_num);
+          break;
+        case vCubeOp::FP32:
+          set_ctrl(sbitset0(get_ctrl(), HF32_MODE_BIT));
+          CutMKN<float>(op, blockidx, blocknum, tile_num);
           break;
         default: break;
       }

@@ -190,6 +190,11 @@ class CubeTuner {
     uint64_t key_shape = RoundUp<uint64_t>(op->m_real_, CubeOp::BLOCK_SIZE) << 44 |
                          RoundUp<uint64_t>(op->n_real_, CubeOp::BLOCK_SIZE) << 24 |
                          RoundUp<uint64_t>(op->k_real_, CubeOp::BLOCK_SIZE) << 2;
+    // FP32 inputs have a smaller L0 tile limit. Bias also reduces the available L1 space.
+    if (op->lhs_->type_id_ == kFloat32) {
+      key_shape |= 1ul << 3;
+      if (op->bias_) key_shape |= 1ul << 4;
+    }
     if (op->type_id_ == dvm::kFloat32) key_shape |= 4ul;
     if (op->trans_a_) key_shape |= 2ul;
     if (op->trans_b_) key_shape |= 1ul;

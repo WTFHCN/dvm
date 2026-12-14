@@ -34,9 +34,9 @@ constexpr double CUBE_BOUND_RATIO = 0.85;
 // Ascend950 AICoreMemoryRates.l2_rate / BF16 Cube throughput. Clock cancels.
 constexpr double kL2BytesPerCubeOp = 100.0 / 8192;
 constexpr float kDdrBandwidthRatio = 1.0f;
-constexpr uint64_t kPerCoreL2ReserveElements[kAiCoreArchEnd] = {
-  256 * 128 * 8,  // C220
-  256 * 256 * 8,  // C310
+constexpr uint64_t kPerCoreL2ReserveBytes[kAiCoreArchEnd] = {
+  512 * 1024,   // C220
+  1024 * 1024,  // C310
 };
 
 void MatMulBatchShapeProp(const IntArrayRef *lhs, const IntArrayRef *rhs, ShapeWithRef &shape, int64_t &sym_dim_next) {
@@ -58,6 +58,12 @@ void MatMulBatchShapeProp(const IntArrayRef *lhs, const IntArrayRef *rhs, ShapeW
   }
 }
 
+// Each ping-pong half of L0A/B must hold at least one 16-wide K slice.
+uint32_t MaxTileExtent(uint32_t extent, uint32_t item_size) {
+  const uint32_t limit = g_system.L0ABSize() / (2 * item_size * CubeOp::BLOCK_SIZE);
+  return std::min(RoundUp(extent, CubeOp::BLOCK_SIZE), limit);
+}
+
 class TileHelper {
  public:
   struct TileCand {
@@ -71,12 +77,13 @@ class TileHelper {
   };
 
   TileHelper(const CubeOp *mm, const vCubeOp *op) : mm_(mm), op_(op) {
+    const uint32_t item_size = ITEM_SIZE[mm->lhs_->type_id_];
     auto bias_size = mm->bias_ ? g_system.BtSize() : 0;
     l0c_max_ = g_system.L0CSize() / sizeof(float);
-    l1_max_ = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[mm->lhs_->type_id_];
+    l1_max_ = (g_system.L1Size() / 2 - bias_size) / item_size;
     core_num_ = g_system.CoreNum(CoreType::kAIC);
-    round_m_ = RoundUp<uint32_t>(mm->m_real_, CubeOp::BLOCK_SIZE);
-    round_n_ = RoundUp<uint32_t>(mm->n_real_, CubeOp::BLOCK_SIZE);
+    max_m_ = MaxTileExtent(mm->m_real_, item_size);
+    max_n_ = MaxTileExtent(mm->n_real_, item_size);
     round_k_ = RoundUp<uint32_t>(mm->k_real_, CubeOp::BLOCK_SIZE);
     n_align_max_ = mm->bias_ != nullptr ? g_system.BtSize() / sizeof(float) : MATMUL_ALIGN_MAX;
   }
@@ -90,8 +97,8 @@ class TileHelper {
   uint64_t l0c_max_;
   uint64_t l1_max_;
   uint32_t core_num_;
-  uint32_t round_m_;
-  uint32_t round_n_;
+  uint32_t max_m_;
+  uint32_t max_n_;
   uint32_t round_k_;
   uint32_t n_align_max_;
 };
@@ -101,15 +108,15 @@ bool TileHelper::GetCandidate(uint32_t x, uint32_t y, TileCand *candidate) const
   if (!mm_->trans_a_) {
     k0 = x;
     n0 = y;
-    if (k0 > round_k_ || n0 > round_n_ || l1_max_ <= k0 * n0) return false;
+    if (k0 > round_k_ || n0 > max_n_ || l1_max_ <= k0 * n0) return false;
     uint64_t mx = std::min(l0c_max_ / n0, (l1_max_ - k0 * n0) / k0);
     m0 = RoundDown<uint32_t>(mx, mx > CubeOp::CUBE_BLOCK_SIZE ? CubeOp::CUBE_BLOCK_SIZE : CubeOp::BLOCK_SIZE);
-    ASSERT((k0 * n0 < l1_max_) && (m0 > 0));
-    m0 = std::min({m0, MATMUL_ALIGN_MAX, round_m_});
+    if (m0 == 0) return false;
+    m0 = std::min(m0, max_m_);
   } else if (!mm_->trans_b_) {
     m0 = x;
     n0 = y;
-    if (m0 > round_m_ || n0 > round_n_) return false;
+    if (m0 > max_m_ || n0 > max_n_) return false;
     uint64_t kx = l1_max_ / (m0 + n0);
     k0 = RoundDown<uint32_t>(kx, kx > CubeOp::CUBE_BLOCK_SIZE ? CubeOp::CUBE_BLOCK_SIZE : CubeOp::BLOCK_SIZE);
     if (m0 * n0 > l0c_max_ || k0 == 0) return false;
@@ -117,13 +124,13 @@ bool TileHelper::GetCandidate(uint32_t x, uint32_t y, TileCand *candidate) const
   } else {
     k0 = x;
     m0 = y;
-    if (k0 > round_k_ || m0 > round_m_ || l1_max_ <= k0 * m0) return false;
+    if (k0 > round_k_ || m0 > max_m_ || l1_max_ <= k0 * m0) return false;
     uint64_t nx = std::min(l0c_max_ / m0, (l1_max_ - k0 * m0) / k0);
     n0 = RoundDown<uint32_t>(nx, nx > CubeOp::CUBE_BLOCK_SIZE ? CubeOp::CUBE_BLOCK_SIZE : CubeOp::BLOCK_SIZE);
-    ASSERT((k0 * m0 < l1_max_) && (n0 > 0));
-    n0 = std::min({n0, MATMUL_ALIGN_MAX, round_n_});
+    if (n0 == 0) return false;
+    n0 = std::min(n0, max_n_);
   }
-  if (n0 > n_align_max_ || n0 * k0 + m0 * k0 > l1_max_) return false;
+  if (n0 > n_align_max_ || (m0 + n0) * k0 > l1_max_) return false;
   if ((n0 > CubeOp::BLOCK_SIZE && n0 / 2 >= mm_->n_real_) ||
       (m0 > CubeOp::BLOCK_SIZE && m0 / 2 >= mm_->m_real_)) {
     return false;
@@ -139,7 +146,7 @@ bool TileHelper::GetCandidate(uint32_t x, uint32_t y, TileCand *candidate) const
 }
 
 bool TileHelper::GetCandidateMN(uint32_t m0, uint32_t n0, TileCand *candidate) const {
-  if (m0 > round_m_ || n0 > round_n_ || n0 > n_align_max_ || m0 * n0 > l0c_max_) return false;
+  if (m0 > max_m_ || n0 > max_n_ || n0 > n_align_max_ || m0 * n0 > l0c_max_) return false;
   // Match the device's L0 K slice; the host k0 stores the L1 depth.
   const uint32_t item_size = ITEM_SIZE[mm_->lhs_->type_id_];
   const uint32_t l0_elements = g_system.L0ABSize() / (2 * item_size);
@@ -426,15 +433,15 @@ void CubeOp::TileV1(vCubeOp *op) {
 }
 
 static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, uint64_t minor_loop, uint64_t k_real,
-                           bool major_align, bool minor_align, uint32_t block_dim, float &mincost) {
+                           bool major_align, bool minor_align, uint32_t block_dim, uint32_t item_size, float &mincost) {
   const float l2_ddr_ratio = g_system.L2DdrBandwidthRatio();
-  const uint64_t cache_line = g_system.L2CacheLineSize() / ITEM_SIZE[kFloat16];
+  const uint64_t cache_line = g_system.L2CacheLineSize() / item_size;
   uint32_t core_num = g_system.CoreNum(CoreType::kAIC);
   // Cost upper bound at block_dim=1 and the minimum tile size:
   // 2 / ((1 / core_num) * CubeOp::BLOCK_SIZE).
   const float kSwizzleEarlyStopCost = 2.0f * static_cast<float>(core_num) / CubeOp::BLOCK_SIZE;
-  uint64_t cache_limit =
-    (g_system.L2Size() / ITEM_SIZE[kFloat16] - kPerCoreL2ReserveElements[g_system.Arch()] * core_num) / k_real;
+  const uint64_t reserve = kPerCoreL2ReserveBytes[g_system.Arch()] * core_num;
+  const uint64_t cache_limit = (g_system.L2Size() - std::min(reserve, g_system.L2Size())) / item_size / k_real;
   uint64_t swizzle_cnt = 0;
   uint64_t minsize = major * major_loop + minor * minor_loop;
   for (uint64_t cnt = std::min(static_cast<uint64_t>(block_dim), major_loop); cnt >= 1; --cnt) {
@@ -487,14 +494,16 @@ static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, 
 
 void CubeOp::TileV2(vCubeOp *op, uint32_t swizzle_type) {
   float mincost = std::numeric_limits<float>::max();
+  const uint32_t item_size = ITEM_SIZE[lhs_->type_id_];
   TileHelper tile_helper(this, op);
   auto tile_select = [&](uint32_t x, uint32_t y) {
     TileHelper::TileCand candidate;
     if (!tile_helper.GetCandidate(x, y, &candidate)) return;
     auto [m0, n0, k0, m_loop, n_loop, core_loop, block_dim] = candidate;
-    uint32_t swizzle_cnt = m_align_ < n_align_
-                             ? GetSwizzle(n0, m0, n_loop, m_loop, k_real_, !trans_b_, trans_a_, block_dim, mincost)
-                             : GetSwizzle(m0, n0, m_loop, n_loop, k_real_, trans_a_, !trans_b_, block_dim, mincost);
+    uint32_t swizzle_cnt =
+      m_align_ < n_align_
+        ? GetSwizzle(n0, m0, n_loop, m_loop, k_real_, !trans_b_, trans_a_, block_dim, item_size, mincost)
+        : GetSwizzle(m0, n0, m_loop, n_loop, k_real_, trans_a_, !trans_b_, block_dim, item_size, mincost);
     if (swizzle_cnt) {
       op->m0 = m0_ = m0;
       op->n0 = n0_ = n0;
@@ -572,12 +581,21 @@ void CubeOp::TileV4(vCubeOp *op) {
     min_l0_k = 128 / item_size;
     k_inner_align = 512 / item_size;
   }
+  const bool fp32 = g_system.Arch() == kAiCore_C310 && lhs_->type_id_ == kFloat32;
+  // Allow one-block tiles when transfer alignment would leave cores idle.
+  if (fp32 && batch * CeilDiv(round_m, inner_align) * CeilDiv(round_n, inner_align) < core_num) {
+    inner_align = BLOCK_SIZE;
+  }
   min_l0_k = std::min(round_k, min_l0_k);
   const uint32_t min_l1_k = std::min(round_k, !trans_a_ || trans_b_ ? k_inner_align : BLOCK_SIZE);
   const uint32_t m_align = trans_a_ ? inner_align : BLOCK_SIZE;
   // Align short-K outputs to 256 bytes for Fixpipe bandwidth.
   const uint32_t n_align = op->k_real < 1.0 / (shape_ratio * bandwidth_ratio) ? 256 / item_size :
                            (trans_b_ ? BLOCK_SIZE : inner_align);
+  // Smaller tiles overlap Cube and Vector work. For short K, amortize synchronization with larger tiles.
+  // Keep narrow outputs intact when splitting N would leave less than two full tiles.
+  const uint32_t post_n = round_k <= 128 ? 128 : 64;
+  const bool tile_post = fp32 && op->n_real >= 2 * post_n && output_ && output_->CheckFlag(OBJ_FLAG_STAGE_IO);
   auto Balance = [&](const TileHelper::TileCand &tile) {
     const uint64_t tiles = tile.core_loop;
     const uint64_t main_waves = CeilDiv(tiles, uint64_t{core_num}) - 1;
@@ -585,10 +603,8 @@ void CubeOp::TileV4(vCubeOp *op) {
     const uint64_t padded_m = op->m_real <= BLOCK_SIZE ? op->m_real : tile.m0;
     const uint64_t padded_n = op->n_real <= BLOCK_SIZE ? op->n_real : tile.n0;
     double tail_wave = 1.0;
-    // CANN's tail score assumes device-side subdivision of the final wave.
-    // The current kernel executes whole tiles, so tail_wave < 1 overestimates
-    // load balance. Matching device-side subdivision is deferred to a follow-up.
-    if (main_waves && batch == 1 && padded_m * padded_n / tail_split >= MIN_TATL_BLOCK_SIZE) {
+    // FP32 executes whole tiles even in the last wave. Preserve the CANN tail estimate for other types.
+    if (!fp32 && main_waves && batch == 1 && padded_m * padded_n / tail_split >= MIN_TATL_BLOCK_SIZE) {
       const uint64_t split_m = std::sqrt(tail_split);
       const uint64_t split_n = tail_split / split_m;
       tail_wave = 1.0 / (split_m * split_n);
@@ -604,13 +620,15 @@ void CubeOp::TileV4(vCubeOp *op) {
   cube_edge *= CUBE_BOUND_RATIO;
   auto tile_select = [&](uint32_t m, uint32_t n) {
     TileHelper::TileCand candidate;
+    if (tile_post && (m > 2 * post_n || n > post_n)) return;
     if (!helper.GetCandidateMN(m, n, &candidate)) return;
     if ((m % m_align != 0 && m != round_m) || (n % n_align != 0 && n != round_n)) return;
     const uint32_t max_mn = std::max(m, n);
     if (max_mn * min_l0_k > l0_elements ||
         static_cast<uint64_t>(max_mn) * min_l1_k * item_size * 4 > g_system.L1Size()) return;
     const double ratio = 1.0 / candidate.m0 + 1.0 / candidate.n0;
-    if (best_balance >= 0.9 && ratio > best_ratio && ratio > cube_edge && cube_edge > 0) return;
+    // For FP32 a smaller tile can still eliminate a partial wave above 90% utilization.
+    if (!fp32 && best_balance >= 0.9 && ratio > best_ratio && ratio > cube_edge && cube_edge > 0) return;
     const double balance = Balance(candidate);
     const bool cube_better = ratio <= cube_edge && balance > best_balance;
     const double score = ratio / balance;
@@ -678,11 +696,25 @@ void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   if (atomic_add_) op->flags |= V_CUBE_FLAG_ATOMIC_ADD;
   if (bias_) {
     op->flags |= V_CUBE_FLAG_WITH_BIAS;
-    op->flags |= V_CUBE_FLAG_BIAS_FP32 * (bias_->type_id_ == kFloat32);
+    if (bias_->type_id_ == kFloat32) op->flags |= V_CUBE_FLAG_BIAS_FP32;
+    if (bias_->type_id_ == kBFloat16) op->flags |= V_CUBE_FLAG_BIAS_BF16;
     op->gm_bias = static_cast<NDAccess *>(bias_)->addr_.data;
   }
-  ASSERT(lhs_->type_id_ == dvm::kFloat16 || lhs_->type_id_ == dvm::kBFloat16);
-  uint64_t dtype = lhs_->type_id_ == dvm::kFloat16 ? vCubeOp::FP16 : vCubeOp::BF16;
+  uint32_t dtype;
+  switch (lhs_->type_id_) {
+    case kFloat16:
+      dtype = vCubeOp::FP16;
+      break;
+    case kBFloat16:
+      dtype = vCubeOp::BF16;
+      break;
+    case kFloat32:
+      dtype = vCubeOp::FP32;
+      break;
+    default:
+      DvmException("Unsupported MatMul input type");
+      return;
+  }
   op->flags |= dtype << V_CUBE_FLAG_DTYPE_OFFSET;
   if (tuner) {
     tuner->GenTile(this, op);
@@ -830,8 +862,8 @@ void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
     ERROR_CHECK(rt::Malloc(&dev_O_, op->Size() + 512));
     TuneData td;
     td.kernel.Reset(KernelType::kCube, 0);
-    auto m_input = td.kernel.Load(dev_M_, op->lhs_->shape_ref_, DataType::kFloat16);
-    auto n_input = td.kernel.Load(dev_N_, op->rhs_->shape_ref_, DataType::kFloat16);
+    auto m_input = td.kernel.Load(dev_M_, op->lhs_->shape_ref_, op->lhs_->type_id_);
+    auto n_input = td.kernel.Load(dev_N_, op->rhs_->shape_ref_, op->lhs_->type_id_);
     auto matmul = new CubeOp(m_input, n_input, op->trans_a_, op->trans_b_);
     if (op->type_id_ == dvm::kFloat32) matmul->SetOutFp32(false);
     td.kernel.GetImpl()->Append(matmul);
@@ -992,15 +1024,16 @@ void LazyCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
 void LazyCubeTuner::BuildTileSpace(CubeOp *op, vCubeOp *code, std::vector<TuningInfo *> &space) {
   auto l0c_max = g_system.L0CSize() / FP32_SIZE;
   auto bias_size = op->bias_ ? g_system.BtSize() : 0;
-  auto l1_max = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[op->lhs_->type_id_];
+  const uint32_t item_size = ITEM_SIZE[op->lhs_->type_id_];
+  auto l1_max = (g_system.L1Size() / 2 - bias_size) / item_size;
   auto core_num = g_system.CoreNum(CoreType::kAIC);
-  uint32_t round_m = RoundUp<uint32_t>(op->m_real_, BLOCK_SIZE);
-  uint32_t round_n = RoundUp<uint32_t>(op->n_real_, BLOCK_SIZE);
+  const uint32_t max_m = MaxTileExtent(op->m_real_, item_size);
+  const uint32_t max_n = MaxTileExtent(op->n_real_, item_size);
   uint32_t round_k = RoundUp<uint32_t>(op->k_real_, BLOCK_SIZE);
   uint32_t n_align_max = op->bias_ != nullptr ? g_system.BtSize() / sizeof(float) : MATMUL_ALIGN_MAX;
   uint32_t block_dim = 0;
   auto tile_select = [&](uint32_t m0, uint32_t n0) {
-    if (m0 > round_m || n0 > round_n || n0 > n_align_max) return;
+    if (m0 > max_m || n0 > max_n || n0 > n_align_max) return;
     uint32_t kx = l1_max / (m0 + n0);
     uint32_t k0 = RoundDown<uint32_t>(kx, kx > CUBE_BLOCK_SIZE ? CUBE_BLOCK_SIZE : BLOCK_SIZE);
     if (k0 == 0) return;
