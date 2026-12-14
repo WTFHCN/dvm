@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <queue>
 #include <cstdint>
-#include <tuple>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -27,11 +26,27 @@
 namespace dvm::pass {
 
 namespace {
+inline std::vector<NDObject *> GetPreds(NDObject *obj) {
+  std::vector<NDObject *> res;
+  obj->ForInput([&res](NDObject *op) { res.push_back(op); });
+  return res;
+}
+
+size_t GetInputsNum(NDObject *obj) {
+  if (obj->lhs_ == nullptr) {
+    return 0;
+  }
+  if (obj->rhs_ == nullptr) {
+    return 1;
+  }
+  return 2 + (obj->CheckFlag(OBJ_FLAG_XHS) ? static_cast<FlexOp *>(obj)->xhs_->in_num : 0);
+}
+
 constexpr int STATIC_LIVE = 2;
 constexpr int DYN_LIVE = 1;
 
 size_t LivenessAnalyze(BasicBlock &bb, std::unordered_map<NDObject *, int> &lives) {
-  for (auto obj : bb) {
+  for (NDObject *obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
     if (obj->IsLoad()) {
       lives[obj] = STATIC_LIVE;
     } else if (obj->IsStore()) {
@@ -40,7 +55,7 @@ size_t LivenessAnalyze(BasicBlock &bb, std::unordered_map<NDObject *, int> &live
   }
   size_t current = lives.size();
   size_t peak = current;
-  for (auto obj : bb.Reverse()) {
+  for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
     if (!lives.count(obj)) {
       continue;
     }
@@ -67,7 +82,7 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_m
   constexpr int64_t B1 = -1;
   constexpr int64_t B2 = 1000;
   constexpr int64_t B3 = 1000000;
-  for (auto obj : bb.Reverse()) {
+  for (NDObject *obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
     int64_t height = 0;
     for (auto user : bb.GetUsers(obj)) {
       if (auto h = heights[user] + 1; h > height) {
@@ -89,7 +104,7 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_m
   auto compare = [&points](NDObject *a, NDObject *b) { return points[a] < points[b]; };
   std::priority_queue<NDObject *, std::vector<NDObject *>, decltype(compare)> pq(compare);
   std::unordered_map<NDObject *, uint32_t> in_degrees;
-  for (auto obj : bb) {
+  for (NDObject *obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
     in_degrees[obj] = GetInputsNum(obj);
     if (in_degrees[obj] == 0) {
       pq.push(obj);
@@ -132,9 +147,8 @@ void ObjectList::Build(const std::vector<NDObject *> &objects, bool reindex) {
   }
 }
 
-BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker, bool is_dynamic,
-                       CloneAliases *aliases)
-    : is_dynamic_(is_dynamic), tracker_(tracker), clone_aliases_(aliases) {
+BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker, bool is_dynamic)
+    : is_dynamic_(is_dynamic), tracker_(tracker) {
   // build linked list from objects
   ObjectList::Build(objects, true);
   for (auto obj : objects) {
@@ -142,7 +156,7 @@ BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tra
   }
   edges_.reserve(objects.size() * 2);
   for (auto obj : objects) {
-    AddInputs(obj);
+    obj->ForInput([this, obj](NDObject *pred) { this->AddUser(pred, obj); });
   }
 }
 
@@ -151,7 +165,7 @@ std::vector<NDObject *> BasicBlock::ToVector() {
   std::vector<NDObject *> res;
   res.reserve(size());
   int i = 0;
-  for (auto iter : *this) {
+  for (NDObject *iter = Begin(); iter != End(); iter = Next(iter)) {
     if constexpr (if_update_index) {
       iter->index_ = i++;
     }
@@ -168,43 +182,53 @@ template std::vector<NDObject *> BasicBlock::ToVector<false>();
 void BasicBlock::Export(std::vector<NDObject *> &objects) {
   objects.clear();
   objects.reserve(size());
-  for (auto op : *this) {
-    op->index_ = static_cast<int>(objects.size());
-    op->insn_ = nullptr;
-    op->tail_insn_ = nullptr;
-    objects.push_back(op);
+  int i = 0;
+  for (NDObject *iter = Begin(); iter != End(); iter = Next(iter)) {
+    iter->index_ = i++;
+    ObjectList::Prev(iter)->insn_ = nullptr;
+    iter->tail_insn_ = nullptr;
+    objects.push_back(iter);
   }
+  ObjectList::Prev(End())->insn_ = nullptr;
 }
 
-NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object, NDObject *origin) {
+NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
   if (pos == object) {
     return object;
   }
   ObjectList::Insert(pos, object);
-  object->index_ = capacity_++;
   SetHead(object, -1);
-  AddInputs(object);
+  for (auto pred : GetPreds(object)) {
+    AddUser(pred, object);
+  }
   // object should be deleted by owner
   news_.push_back(object);
-  if (origin) RecordCloneAlias(origin, object);
   return object;
 }
 
 void BasicBlock::Erase(NDObject *object) {
   ObjectList::Erase(object);
   SetHead(object, -1);
-  DelInputs(object);
+  for (auto pred : GetPreds(object)) {
+    RemoveEdge(pred, object);
+  }
   dels_.push_back(object);
 }
 
 void BasicBlock::RemoveEdge(NDObject *pred, NDObject *user) {
-  int prev = -1;
-  for (int i = GetHead(pred); i != -1; i = edges_[i].next) {
-    if (edges_[i].user == user) {
-      UnlinkEdge(pred, prev, edges_[i].next);
+  auto idx = GetHead(pred);
+  auto last = idx;
+  while (idx != -1) {
+    if (edges_[idx].user == user) {
+      if (idx == GetHead(pred)) {
+        SetHead(pred, edges_[idx].next);
+      } else {
+        edges_[last].next = edges_[idx].next;
+      }
       return;
     }
-    prev = i;
+    last = idx;
+    idx = edges_[idx].next;
   }
 }
 
@@ -218,71 +242,72 @@ NDObject *BasicBlock::Move(NDObject *pos, NDObject *obj) {
 }
 
 void BasicBlock::UpdateInput(NDObject *obj, NDObject *old, NDObject *update) {
-  ReplaceUsesIf(old, update, [obj](NDObject *user) { return user == obj; });
-}
-
-bool BasicBlock::Rebind(NDObject *user, NDObject *old, NDObject *replacement) {
-  auto replace = [&](NDObject *&input) {
-    if (input != old) {
-      return false;
-    }
+  auto Rebind = [this, old, update, obj](NDObject *&slot) {
     if (tracker_) {
-      tracker_->Record(&input);
+      tracker_->Record(&slot);
     }
-    input = replacement;
-    return true;
+    slot = update;
+    RemoveEdge(old, obj);
+    AddUser(update, obj);
   };
-
-  // Replace one operand per edge, including repeated inputs such as Add(x, x).
-  const bool replace_lhs = user->lhs_ == old;
-  bool replaced = false;
-  user->ForInput([&](NDObject *&input) {
-    if (!replaced) {
-      replaced = replace(input);
-    }
-  });
-  // A load binding is a dependency without a corresponding operand.
-  if (!replaced) {
-    return false;
-  }
-  if (user->GetObjectType() == kConcat) {
-    for (auto &slice : static_cast<ConcatOp *>(user)->slices_) {
-      if (replace(slice.input)) {
-        break;
+  if (obj->GetObjectType() == kConcat) {
+    for (auto &s : static_cast<ConcatOp *>(obj)->slices_) {
+      if (s.input == old) {
+        s.input = update;
       }
     }
   }
-  if (is_dynamic_ && user->shape_ref_ == old->shape_ref_) {
-    user->shape_ref_ = replacement->shape_ref_;
-  }
-
-  // Only the first operand can supply a shared shape descriptor.
-  if (!replace_lhs || !user->SharedNdd()) {
-    return true;
-  }
-  auto from = user->nd_.data;
-  auto to = replacement->nd_.data;
-  if (from == to) {
-    return true;
-  }
-  std::vector<NDObject *> stack{user};
-  while (!stack.empty()) {
-    auto top = stack.back();
-    stack.pop_back();
-    top->nd_.data = to;
-    for (auto op : GetUsers(top)) {
-      if (op->nd_.data == from) {
-        stack.push_back(op);
+  if (obj->lhs_ == old) {
+    Rebind(obj->lhs_);
+    if (obj->SharedNdd()) {
+      auto old_ndd = obj->nd_.data;
+      auto new_ndd = update->nd_.data;
+      if (old_ndd != new_ndd) {
+        std::vector<NDObject *> stack = {obj};
+        while (!stack.empty()) {
+          auto top = stack.back();
+          stack.pop_back();
+          top->nd_.data = new_ndd;
+          auto users = GetUsers(top);
+          for (auto op : users) {
+            if (op->nd_.data == old_ndd) {
+              stack.push_back(op);
+            }
+          }
+        }
+      }
+    }
+    return;
+  } else if (obj->rhs_ == old) {
+    Rebind(obj->rhs_);
+    return;
+  } else {
+    // ops with extended inputs (xhs_)
+    ASSERT(obj->flags_ & OBJ_FLAG_XHS);
+    auto xhs = static_cast<FlexOp *>(obj)->xhs_;
+    if (xhs != nullptr) {
+      for (int i = 0; i < xhs->in_num; ++i) {
+        if (xhs->data[i] == old) {
+          Rebind(xhs->data[i]);
+          return;
+        }
       }
     }
   }
-  return true;
+  RemoveEdge(old, obj);
+  AddUser(update, obj);
 }
 
 void ReorderStore(BasicBlock &block) {
-  for (auto op : block) {
-    if (op->IsStore()) {
-      block.Move(block.Next(op->lhs_), op);
+  for (NDObject *iter = block.Begin(); iter != block.End();) {
+    if (iter->IsStore()) {
+      auto obj = iter->lhs_;
+      auto store = iter;
+      iter = block.Next(iter);
+      // If store is in right position, Move will do nothing
+      block.Move(block.Next(obj), store);
+    } else {
+      iter = block.Next(iter);
     }
   }
 }
@@ -290,7 +315,10 @@ void ReorderStore(BasicBlock &block) {
 void ReorderLoad(BasicBlock &block) {
 #ifdef DVM_ARCH_GPU
   std::unordered_set<NDObject *> moved;
-  for (auto op : block.ComputeOps()) {
+  for (NDObject *op = block.Begin(); op != block.End(); op = block.Next(op)) {
+    if (!op->IsSimd()) {
+      continue;
+    }
     op->ForInput([&block, &moved, op](NDObject *in) {
       if (in->IsLoad() && moved.insert(in).second) {
         block.Move(op, in);
@@ -298,31 +326,31 @@ void ReorderLoad(BasicBlock &block) {
     });
   }
 #else
-  struct LoadOrder {
-    NDObject *load{nullptr};
-    int first;
-    int last;
-  };
-  std::vector<LoadOrder> loads(block.capacity());
-  int pos = 0;
-  for (auto op : block) {
-    op->ForInput([&](NDObject *in) {
+  uint32_t idx = 0;
+  std::unordered_map<NDObject *, std::pair<uint32_t, uint32_t>> user_idx;
+  // Get order of Load by usage
+  for (NDObject *iter = block.Begin(); iter != block.End(); iter = block.Next(iter)) {
+    iter->ForInput([&user_idx, idx](NDObject *in) {
       if (in->IsLoad()) {
-        auto &info = loads[in->index_];
-        if (!info.load) {
-          info = {in, pos, pos};
+        auto it = user_idx.find(in);
+        if (it == user_idx.end()) {
+          user_idx[in] = {idx, idx};
+        } else {
+          it->second.second = idx;
         }
-        info.last = pos;
       }
     });
-    ++pos;
+    idx++;
   }
-  auto end = std::remove_if(loads.begin(), loads.end(), [](const LoadOrder &i) { return !i.load; });
-  std::sort(loads.begin(), end, [](const LoadOrder &a, const LoadOrder &b) {
-    return std::tie(a.first, a.last) > std::tie(b.first, b.last);
-  });
-  for (auto it = loads.begin(); it != end; ++it) {
-    block.Move(block.Begin(), it->load);
+  using LoadOrder = std::pair<NDObject *, uint32_t>;
+  std::vector<LoadOrder> loads;
+  loads.reserve(user_idx.size());
+  for (const auto &kv : user_idx) {
+    loads.push_back({kv.first, kv.second.first << 16 | kv.second.second});
+  }
+  std::sort(loads.begin(), loads.end(), [](const LoadOrder &a, const LoadOrder &b) { return a.second > b.second; });
+  for (auto &load : loads) {
+    block.Move(block.Begin(), load.first);
   }
 #endif
 }
@@ -377,7 +405,7 @@ class RmPadStore final : public NDStore {
 void InsertRemovePad(BasicBlock &block) {
   if (block.is_dynamic_) {
     bool fold_reject = false;
-    for (auto op : block) {
+    for (auto op = block.Begin(); op != block.End(); op = block.Next(op)) {
       auto obj_type = op->GetObjectType();
       if (obj_type == kConcat || obj_type == kSplitOp) {
         return;
@@ -387,7 +415,7 @@ void InsertRemovePad(BasicBlock &block) {
       }
     }
     if (fold_reject) {
-      for (auto op : block) {
+      for (auto op = block.Begin(); op != block.End(); op = block.Next(op)) {
         if (op->GetObjectType() != kStore) continue;
         auto input = op->lhs_;
         if (uint64_t item_size = ITEM_SIZE[input->type_id_]; item_size != 2 && item_size != 4) {
@@ -409,7 +437,7 @@ void InsertRemovePad(BasicBlock &block) {
   }
   size_t max_depth = 1;
   auto min_type_id = kDataTypeEnd;
-  for (auto op : block) {
+  for (NDObject *op = block.Begin(); op != block.End(); op = block.Next(op)) {
     auto obj_type = op->GetObjectType();
     if (obj_type == kConcat || obj_type == kSplitOp) {
       return;
@@ -419,13 +447,13 @@ void InsertRemovePad(BasicBlock &block) {
   }
   TileInfo info;
   info.Reset(max_depth, true);
-  for (auto op : block) {
+  for (NDObject *op = block.Begin(); op != block.End(); op = block.Next(op)) {
     if (auto ndd = op->Ndd(); ndd != nullptr && ndd->dims.size() != max_depth) {
       ndd->dims.resize(max_depth, 1);
     }
     op->TileCollect(info);
   }
-  for (auto iter : block) {
+  for (NDObject *iter = block.Begin(); iter != block.End(); iter = block.Next(iter)) {
     if (iter->GetObjectType() == kStore) {
       auto obj_id = iter->lhs_->obj_id_;
       if (obj_id == kElementAny || static_cast<int>(iter->nd_.size()) == info.lead_depth) {
@@ -452,8 +480,11 @@ void InsertRemovePad(BasicBlock &block) {
         } else {
           auto remove_pad = new RemovePadOp(iter->lhs_);
           remove_pad->nd_ = iter->lhs_->nd_;
+          if (auto tracker = block.Tracker()) {
+            tracker->Record(&iter->lhs_);
+          }
+          iter->lhs_ = remove_pad;
           block.Insert(iter, remove_pad);
-          block.UpdateInput(iter, remove_pad->lhs_, remove_pad);
         }
       }
     }
@@ -481,7 +512,8 @@ void CompactPeakLiveness(BasicBlock &bb) {
 }
 
 void EliminateReshape(BasicBlock &bb) {
-  for (auto op : bb) {
+  for (NDObject *it = bb.Begin(); it != bb.End(); it = bb.Next(it)) {
+    auto op = it;
     if (op->GetObjectType() != kReshape) continue;
     auto lhs = op->lhs_;
     auto small = &lhs->nd_.dims();
@@ -502,13 +534,15 @@ void EliminateReshape(BasicBlock &bb) {
           std::vector<NDObject *> stuff_ops;
           copy->Normalize(stuff_ops);
           ASSERT(stuff_ops.empty());
-          bb.Insert(op, copy, op);
+          bb.Insert(op, copy);
           lhs = copy;
           break;
         }
       }
     }
-    bb.ReplaceAllUses(op, lhs);
+    for (auto succ : bb.GetUsers(op)) {
+      bb.UpdateInput(succ, op, lhs);
+    }
     bb.Erase(op);
   }
 }
@@ -533,7 +567,7 @@ void VectorDoubleBuffer(BasicBlock &bb) {
   std::vector<LoadInfo> loads;
   std::vector<NDObject *> stores;
   size_t load_num = 0;
-  for (auto op : bb) {
+  for (auto op = bb.Begin(); op != bb.End(); op = bb.Next(op)) {
     if (op->IsLoad()) {
       load_num++;
     } else if (op->IsStore()) {
@@ -545,20 +579,21 @@ void VectorDoubleBuffer(BasicBlock &bb) {
   }
   loads.reserve(load_num);
   int cur_tm = 0;
-  for (auto op : bb.ComputeOps()) {
-    int end_tm = cur_tm + get_simd_span(op);
-    op->ForInput([&](NDObject *in) {
-      if (!in->IsLoad()) {
-        return;
-      }
-      auto it = std::find_if(loads.begin(), loads.end(), [in](const LoadInfo &i) { return i.load == in; });
-      if (it != loads.end()) {
-        it->end_ref = end_tm;
-      } else if (bb.is_dynamic_ || in->nd_.dims().prod() > MIN_DB_SIZE) {
-        loads.emplace_back(LoadInfo{in, op, cur_tm, end_tm});
-      }
-    });
-    cur_tm = end_tm;
+  for (auto op = bb.Begin(); op != bb.End(); op = bb.Next(op)) {
+    if (op->IsSimd()) {
+      int end_tm = cur_tm + get_simd_span(op);
+      op->ForInput([&bb, &loads, cur_tm, end_tm, op](NDObject *in) {
+        if (in->IsLoad()) {
+          auto it = std::find_if(loads.begin(), loads.end(), [in](LoadInfo &i) { return i.load == in; });
+          if (it != loads.end()) {
+            it->end_ref = end_tm;
+          } else if (bb.is_dynamic_ || in->nd_.dims().prod() > MIN_DB_SIZE) {
+            loads.emplace_back(LoadInfo{in, op, cur_tm, end_tm});
+          }
+        }
+      });
+      cur_tm = end_tm;
+    }
   }
   auto &stuff_ops = stores;
   int total_tm = cur_tm;
@@ -581,8 +616,10 @@ void VectorDoubleBuffer(BasicBlock &bb) {
     auto load = info->load;
     auto copy = new CopyOp(load);
     copy->Normalize(stuff_ops);
-    bb.Insert(info->start_ref_op, copy, load);
-    bb.ReplaceAllUses(load, copy);
+    for (auto succ : bb.GetUsers(load)) {
+      bb.UpdateInput(succ, load, copy);
+    }
+    bb.Insert(info->start_ref_op, copy);
     auto end_tm = info->start_ref + 1;
     info->end_ref = end_tm;
     for (auto &i : loads) {
@@ -600,26 +637,36 @@ void VectorDoubleBuffer(BasicBlock &bb) {
     if (int span = get_simd_span(input); span > MIN_DB_SPAN && span + STORE_SPAN > total_tm) {
       auto copy = new CopyOp(input);
       copy->Normalize(stuff_ops);
-      bb.Insert(bb.Next(input), copy, input);
       bb.UpdateInput(store, input, copy);
+      bb.Insert(bb.Next(input), copy);
       total_tm++;
     }
   }
 }
 
 void DeadCodeEliminate(BasicBlock &bb) {
-  for (auto op : bb.Reverse()) {
-    if (op->IsStore() || bb.GetUserNum(op) != 0) {
-      continue;
-    }
-    if (op->GetObjectType() == kSplitOp && static_cast<SplitOp *>(op)->slice_idx_ == 0) {
-      // The first slice owns the shape information for all its siblings.
-      const auto &siblings = static_cast<SplitOpM *>(op)->siblings_;
-      if (std::any_of(siblings.begin(), siblings.end(), [&](auto sib) { return bb.GetUserNum(sib) != 0; })) {
-        continue;
+  for (auto obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
+    obj->reuse_dep_ = obj->IsStore() ? 1 : 0;
+  }
+  for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
+    if (obj->reuse_dep_) {
+      obj->ForInput([](NDObject *in) { in->reuse_dep_ = 1; });
+    } else if (obj->GetObjectType() == kSplitOp && static_cast<SplitOp *>(obj)->slice_idx_ == 0) {
+      auto main = static_cast<SplitOpM *>(obj);
+      for (auto sib : main->siblings_) {
+        if (sib->reuse_dep_) {
+          main->reuse_dep_ = 1;
+          break;
+        }
       }
     }
-    bb.Erase(op);
+  }
+  for (auto obj = bb.Begin(); obj != bb.End();) {
+    auto next = bb.Next(obj);
+    if (obj->reuse_dep_ == 0) {
+      bb.Erase(obj);
+    }
+    obj = next;
   }
 }
 
@@ -741,7 +788,6 @@ bool RepairFork(BasicBlock &bb, NDObject *fork) {
     if (user->IsStore()) continue;
     DiamondCloneHelper helper(&bb, fork);
     auto fork_clone = helper.GetClone(fork);
-    bb.RecordCloneAlias(fork, fork_clone);
     if (user->GetObjectType() == kSplitOp) {
       for (auto sib : static_cast<SplitOp *>(user)->main_->siblings_)
         if (sib->lhs_ == fork) { bb.UpdateInput(sib, fork, fork_clone); break; }
@@ -756,7 +802,7 @@ bool RepairFork(BasicBlock &bb, NDObject *fork) {
 bool RepairOneRound(BasicBlock &bb, VisitState &st) {
   st.objects.clear();
   int idx = 0;
-  for (auto iter : bb) {
+  for (NDObject *iter = bb.Begin(); iter != bb.End(); iter = bb.Next(iter)) {
     iter->index_ = idx++;
     st.objects.push_back(iter);
   }
@@ -777,7 +823,7 @@ bool RepairOneRound(BasicBlock &bb, VisitState &st) {
 
 void EliminateDiamondView(BasicBlock &bb) {
   int view_cnt = 0;
-  for (auto iter : bb) {
+  for (NDObject *iter = bb.Begin(); iter != bb.End(); iter = bb.Next(iter)) {
     if (iter->IsViewOp() && (iter->obj_id_ != kSplitOp || static_cast<SplitOp *>(iter)->slice_idx_ == 0)) {
       view_cnt++;
     }
@@ -801,7 +847,8 @@ void AxpyFusion(BasicBlock &bb) {
     return mul->GetOpType() == kMuls && !mul->IsScalarRef() && mul->lhs_->type_id_ == kFloat32 ? mul : nullptr;
   };
   std::unordered_map<IntArrayRef *, IntArrayRef *> shapes;
-  for (auto obj : bb) {
+  for (auto obj = bb.Begin(); obj != bb.End();) {
+    auto next = bb.Next(obj);
     if (auto shape = shapes.find(obj->shape_ref_); shape != shapes.end()) {
       obj->shape_ref_ = shape->second;
     }
@@ -822,12 +869,15 @@ void AxpyFusion(BasicBlock &bb) {
           fused->Normalize(stuff);
           ASSERT(stuff.empty());
         }
-        bb.Insert(obj, fused, obj);
-        bb.ReplaceAllUses(obj, fused);
+        bb.Insert(obj, fused);
+        for (auto user : bb.GetUsers(obj)) {
+          bb.UpdateInput(user, obj, fused);
+        }
         bb.Erase(obj);
         bb.Erase(mul);
       }
     }
+    obj = next;
   }
 }
 

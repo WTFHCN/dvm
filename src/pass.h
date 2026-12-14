@@ -17,25 +17,10 @@
 #ifndef _DVM_PASS_H_
 #define _DVM_PASS_H_
 
-#include <algorithm>
-#include <functional>
 #include <vector>
 #include "ops.h"
 
 namespace dvm::pass {
-template <typename Iter>
-struct BlockRange {
-  Iter first, last;
-  Iter begin() const { return first; }
-  Iter end() const { return last; }
-};
-struct CloneAlias {
-  NDObject *origin;
-  NDObject *replacement;
-  bool operator<(const CloneAlias &other) const { return std::less<NDObject *>{}(origin, other.origin); }
-};
-using CloneAliases = std::vector<CloneAlias>;
-
 class ObjectList {
  public:
   ObjectList() : sentinel_(kDataTypeEnd) {}
@@ -48,40 +33,8 @@ class ObjectList {
     SetPrev(pos, obj);
     SetNext(prev, obj);
     size_++;
+    obj->index_ = capacity_++;
   }
-
-  // Erasing the cached successor invalidates the traversal.
-  template <bool reverse, bool compute_only = false>
-  class Iterator {
-   public:
-    Iterator(NDObject *op, NDObject *end) : end_(end) { Advance(op); }
-    NDObject *operator*() const { return current_; }
-    Iterator &operator++() {
-      Advance(next_);
-      return *this;
-    }
-    bool operator!=(const Iterator &other) const { return current_ != other.current_; }
-
-   private:
-    static NDObject *Step(NDObject *op) { return reverse ? Prev(op) : Next(op); }
-    void Advance(NDObject *op) {
-      if constexpr (compute_only) {
-        while (op != end_ && !op->IsSimd()) {
-          op = Step(op);
-        }
-      }
-      current_ = op;
-      next_ = Step(op);
-    }
-    NDObject *end_;
-    NDObject *current_;
-    NDObject *next_;
-  };
-
-  Iterator<false> begin() { return {Begin(), End()}; }
-  Iterator<false> end() { return {End(), End()}; }
-  BlockRange<Iterator<true>> Reverse() { return {{Prev(End()), End()}, {End(), End()}}; }
-  BlockRange<Iterator<false, true>> ComputeOps() { return {{Begin(), End()}, {End(), End()}}; }
 
   void Erase(NDObject *obj) {
     auto prev = Prev(obj);
@@ -107,50 +60,21 @@ class ObjectList {
   size_t capacity_;
 };
 
-inline size_t GetInputsNum(NDObject *obj) {
-  size_t count = 0;
-  obj->ForInput([&count](NDObject *) {
-    ++count;
-  });
-  return count;
-}
-
 class BasicBlock : public ObjectList {
  public:
   struct Edge {
     int64_t next;
     NDObject *user;
   };
-
-  struct UserIterator {
-    const Edge *edges;
-    int index;
-    NDObject *operator*() const { return edges[index].user; }
-    UserIterator &operator++() {
-      index = edges[index].next;
-      return *this;
-    }
-    bool operator!=(const UserIterator &other) const { return index != other.index; }
-  };
-
-  struct UserRange {
-    UserIterator first, last;
-    UserIterator begin() const { return first; }
-    UserIterator end() const { return last; }
-  };
-
-  BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker = nullptr, bool is_dynamic = false,
-             CloneAliases *aliases = nullptr);
+  BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker = nullptr, bool is_dynamic = false);
 
   inline size_t size() const { return size_; }
   inline size_t capacity() const { return capacity_; }
 
-  // For a replacement producer, pass the value it represents in a static graph clone.
-  NDObject *Insert(NDObject *pos, NDObject *object, NDObject *origin = nullptr);
+  NDObject *Insert(NDObject *pos, NDObject *object);
   void Erase(NDObject *object);
   void RemoveEdge(NDObject *pred, NDObject *user);
   NDObject *Move(NDObject *pos, NDObject *object);
-  // Update all occurrences of old in this user. Both values must be in the block.
   void UpdateInput(NDObject *obj, NDObject *old, NDObject *update);
 
   void PushFront(NDObject *ptr) { Insert(Begin(), ptr); }
@@ -161,10 +85,14 @@ class BasicBlock : public ObjectList {
 
   void Export(std::vector<NDObject *> &objects);
 
-  // Each input slot contributes a use, even when a user repeats an operand.
-  // This view borrows the edge storage. Use ReplaceUsesIf when editing the graph.
-  UserRange GetUsers(NDObject *object) const {
-    return {{edges_.data(), GetHead(object)}, {edges_.data(), -1}};
+  // Will fail when object is not exist in the context.
+  // And users may duplicate
+  std::vector<NDObject *> GetUsers(NDObject *object) const {
+    std::vector<NDObject *> res;
+    for (auto idx = GetHead(object); idx != -1; idx = edges_[idx].next) {
+      res.push_back(edges_[idx].user);
+    }
+    return res;
   }
 
   size_t GetUserNum(NDObject *object) const {
@@ -193,36 +121,7 @@ class BasicBlock : public ObjectList {
     SetHead(obj, static_cast<int>(edges_.size() - 1));
   }
 
-  // Both nodes must be in the block. Keep a newly inserted wrapper's input intact.
-  // The predicate may inspect the user but must not mutate the block.
-  template <typename Pred>
-  void ReplaceUsesIf(NDObject *old, NDObject *replacement, Pred select) {
-    if (old == replacement) {
-      return;
-    }
-    int prev = -1;
-    for (int i = GetHead(old); i != -1;) {
-      auto &edge = edges_[i];
-      int next = edge.next;
-      auto *user = edge.user;
-      if (user != replacement && select(user) && Rebind(user, old, replacement)) {
-        UnlinkEdge(old, prev, next);
-        edge.next = GetHead(replacement);
-        SetHead(replacement, i);
-      } else {
-        prev = i;
-      }
-      i = next;
-    }
-  }
-  void ReplaceAllUses(NDObject *old, NDObject *replacement) {
-    ReplaceUsesIf(old, replacement, [](NDObject *) { return true; });
-  }
-
   GraphTracker *Tracker() { return tracker_; }
-  void RecordCloneAlias(NDObject *origin, NDObject *alias) {
-    if (clone_aliases_) clone_aliases_->push_back({origin, alias});
-  }
 
   std::vector<NDObject *> dels_;
   std::vector<NDObject *> news_;
@@ -232,28 +131,8 @@ class BasicBlock : public ObjectList {
   static int GetHead(NDObject *obj) { return obj->xbuf_; }
   static void SetHead(NDObject *obj, int head) { obj->xbuf_ = head; }
 
-  void AddInputs(NDObject *user) {
-    user->ForInput([this, user](NDObject *input) {
-      AddUser(input, user);
-    });
-  }
-  void DelInputs(NDObject *user) {
-    user->ForInput([this, user](NDObject *input) {
-      RemoveEdge(input, user);
-    });
-  }
-  void UnlinkEdge(NDObject *op, int prev, int next) {
-    if (prev == -1) {
-      SetHead(op, next);
-    } else {
-      edges_[prev].next = next;
-    }
-  }
-  bool Rebind(NDObject *user, NDObject *old, NDObject *replacement);
-
   std::vector<Edge> edges_;
   GraphTracker *tracker_;
-  CloneAliases *clone_aliases_;
 };
 
 // ------ Introducing Pass--------
@@ -340,8 +219,6 @@ void AxpyFusion(BasicBlock &bb);
 /// @brief Fuse supported C310 pointwise subgraphs and their input broadcasts into a JIT Custom op.
 /// The pass is gated by the default-off Config VF fusion switch.
 void VfFusion(BasicBlock &bb);
-
-// Resolve candidate VF input broadcasts against the normalized iteration domain.
 void FoldVfBroadcastInputs(std::vector<NDObject *> &objects);
 
 /// @brief Optimize memory transfer operations, especially from UB (Unified Buffer) to GM (Global Memory), by
@@ -361,13 +238,13 @@ class PassOptimizer {
  public:
   PassOptimizer() = default;
   virtual ~PassOptimizer() {}
-  void Run(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng, GraphTracker *tracker,
-           CloneAliases *aliases = nullptr) {
-    auto bb = BasicBlock(objects, tracker, false, aliases);
+  void Run(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng, GraphTracker *tracker) {
+    auto bb = BasicBlock(objects, tracker);
     RunPass(bb, false);
     bb.Export(objects);
-    mng.insert(mng.end(), bb.news_.begin(), bb.news_.end());
-    if (aliases) std::sort(aliases->begin(), aliases->end());
+    if (!bb.news_.empty()) {
+      mng.insert(mng.end(), bb.news_.begin(), bb.news_.end());
+    }
   }
   void RunD(std::vector<NDObject *> &objects, std::vector<NDObject *> &mng, GraphTracker *tracker) {
     auto bb = BasicBlock(objects, tracker, true);
