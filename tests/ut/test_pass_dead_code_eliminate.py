@@ -47,3 +47,18 @@ def test_dce_simd():
     assert (t.run_check())
     graph = t.dump()
     assert(graph.count("Sqrt") == 0)
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_dead_chain_with_repeated_input():
+    t = Tester()
+    t.set_passes("DeadCodeEliminate")
+    data = np.arange(32, dtype=np.float32)
+    x = t.load(data)
+    dead = t.sqrt(x)
+    t.add(dead, dead)
+    t.store_expect(t.mul(x, 2.0), data * 2)
+
+    assert t.run_check()
+    graph = t.dump()
+    assert "Sqrt(" not in graph and "Add(" not in graph

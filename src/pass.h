@@ -21,6 +21,13 @@
 #include "ops.h"
 
 namespace dvm::pass {
+template <typename Iter>
+struct BlockRange {
+  Iter first, last;
+  Iter begin() const { return first; }
+  Iter end() const { return last; }
+};
+
 class ObjectList {
  public:
   ObjectList() : sentinel_(kDataTypeEnd) {}
@@ -33,8 +40,40 @@ class ObjectList {
     SetPrev(pos, obj);
     SetNext(prev, obj);
     size_++;
-    obj->index_ = capacity_++;
   }
+
+  // Erasing the cached successor invalidates the traversal.
+  template <bool reverse, bool compute_only = false>
+  class Iterator {
+   public:
+    Iterator(NDObject *op, NDObject *end) : end_(end) { Advance(op); }
+    NDObject *operator*() const { return current_; }
+    Iterator &operator++() {
+      Advance(next_);
+      return *this;
+    }
+    bool operator!=(const Iterator &other) const { return current_ != other.current_; }
+
+   private:
+    static NDObject *Step(NDObject *op) { return reverse ? Prev(op) : Next(op); }
+    void Advance(NDObject *op) {
+      if constexpr (compute_only) {
+        while (op != end_ && !op->IsSimd()) {
+          op = Step(op);
+        }
+      }
+      current_ = op;
+      next_ = Step(op);
+    }
+    NDObject *end_;
+    NDObject *current_;
+    NDObject *next_;
+  };
+
+  Iterator<false> begin() { return {Begin(), End()}; }
+  Iterator<false> end() { return {End(), End()}; }
+  BlockRange<Iterator<true>> Reverse() { return {{Prev(End()), End()}, {End(), End()}}; }
+  BlockRange<Iterator<false, true>> ComputeOps() { return {{Begin(), End()}, {End(), End()}}; }
 
   void Erase(NDObject *obj) {
     auto prev = Prev(obj);

@@ -51,18 +51,6 @@ constexpr char kVfCodegenVersion[] = "c310-vf-v26";
 
 using NodeSet = std::unordered_set<NDObject *>;
 
-// BasicBlock::ToVector is intentionally defined in pass.cc and is only
-// instantiated there.  Keep this pass independent of that implementation
-// detail so vf_fusion.o never introduces a new exported template reference.
-std::vector<NDObject *> CollectObjects(BasicBlock &bb) {
-  std::vector<NDObject *> objects;
-  objects.reserve(bb.size());
-  for (NDObject *it = bb.Begin(); it != bb.End(); it = bb.Next(it)) {
-    objects.push_back(it);
-  }
-  return objects;
-}
-
 NodeIndex IndexObjects(const std::vector<NDObject *> &objects) {
   NodeIndex indices;
   indices.reserve(objects.size());
@@ -184,59 +172,51 @@ const char *StoreDistribution(DataType type, size_t max_type_size) {
   return "NORM";
 }
 
-std::optional<std::vector<NDObject *>> StableKahnOrder(BasicBlock &bb) {
-  const auto objects = CollectObjects(bb);
-  NodeSet members(objects.begin(), objects.end());
-  const auto list_indices = IndexObjects(objects);
-  std::unordered_map<NDObject *, size_t> indegree;
-  auto later = [&list_indices](NDObject *lhs, NDObject *rhs) { return list_indices.at(lhs) > list_indices.at(rhs); };
-  std::priority_queue<NDObject *, std::vector<NDObject *>, decltype(later)> ready(later);
-  for (auto *obj : objects) {
-    size_t degree = 0;
-    obj->ForInput([&](NDObject *input) {
-      if (members.count(input) != 0) {
-        ++degree;
-      }
+std::optional<std::vector<NDObject *>> StableKahnOrder(BasicBlock &bb, const std::vector<NDObject *> &objects,
+                                                       const NodeIndex &list_indices) {
+  std::vector<size_t> indegree(objects.size());
+  std::priority_queue<size_t, std::vector<size_t>, std::greater<size_t>> ready;
+  for (size_t i = 0; i < objects.size(); ++i) {
+    objects[i]->ForInput([&](NDObject *input) {
+      indegree[i] += list_indices.count(input);
     });
-    indegree[obj] = degree;
-    if (degree == 0) {
-      ready.push(obj);
+    if (!indegree[i]) {
+      ready.push(i);
     }
   }
 
   std::vector<NDObject *> order;
   order.reserve(objects.size());
   while (!ready.empty()) {
-    auto *obj = ready.top();
+    auto *obj = objects[ready.top()];
     ready.pop();
     order.push_back(obj);
     for (auto *user : bb.GetUsers(obj)) {
-      if (members.count(user) == 0) {
+      auto it = list_indices.find(user);
+      if (it == list_indices.end()) {
         continue;
       }
-      auto &degree = indegree[user];
+      auto &degree = indegree[it->second];
       if (degree == 0) {
         return std::nullopt;
       }
       if (--degree == 0) {
-        ready.push(user);
+        ready.push(it->second);
       }
     }
-  }
-  if (order.size() != objects.size()) {
-    return std::nullopt;
   }
   return order;
 }
 
 VfGraphContext::VfGraphContext(BasicBlock &block) : bb(block) {
-  auto order = StableKahnOrder(bb);
+  const auto objects = bb.ToVector<false>();
+  list_indices = IndexObjects(objects);
+  auto order = StableKahnOrder(bb, objects, list_indices);
   if (!order.has_value()) {
     return;
   }
   topological_order = std::move(*order);
   topological_indices = IndexObjects(topological_order);
-  list_indices = IndexObjects(CollectObjects(bb));
   valid = true;
 }
 
@@ -284,7 +264,7 @@ NDObject *FindSafeInsertionPoint(BasicBlock &bb, const VfPartition &partition, c
 
 NDObject *FindSafeInsertionPoint(BasicBlock &bb, const VfPartition &partition) {
   // Rewrites mutate the list, so only proposal evaluation can use cached indices.
-  return FindSafeInsertionPoint(bb, partition, IndexObjects(CollectObjects(bb)));
+  return FindSafeInsertionPoint(bb, partition, IndexObjects(bb.ToVector<false>()));
 }
 
 struct WorkingPartition {

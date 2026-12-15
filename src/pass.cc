@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <queue>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -30,7 +31,7 @@ constexpr int STATIC_LIVE = 2;
 constexpr int DYN_LIVE = 1;
 
 size_t LivenessAnalyze(BasicBlock &bb, std::unordered_map<NDObject *, int> &lives) {
-  for (NDObject *obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
+  for (auto obj : bb) {
     if (obj->IsLoad()) {
       lives[obj] = STATIC_LIVE;
     } else if (obj->IsStore()) {
@@ -39,7 +40,7 @@ size_t LivenessAnalyze(BasicBlock &bb, std::unordered_map<NDObject *, int> &live
   }
   size_t current = lives.size();
   size_t peak = current;
-  for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
+  for (auto obj : bb.Reverse()) {
     if (!lives.count(obj)) {
       continue;
     }
@@ -66,7 +67,7 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_m
   constexpr int64_t B1 = -1;
   constexpr int64_t B2 = 1000;
   constexpr int64_t B3 = 1000000;
-  for (NDObject *obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
+  for (auto obj : bb.Reverse()) {
     int64_t height = 0;
     for (auto user : bb.GetUsers(obj)) {
       if (auto h = heights[user] + 1; h > height) {
@@ -88,7 +89,7 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_m
   auto compare = [&points](NDObject *a, NDObject *b) { return points[a] < points[b]; };
   std::priority_queue<NDObject *, std::vector<NDObject *>, decltype(compare)> pq(compare);
   std::unordered_map<NDObject *, uint32_t> in_degrees;
-  for (NDObject *obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
+  for (auto obj : bb) {
     in_degrees[obj] = GetInputsNum(obj);
     if (in_degrees[obj] == 0) {
       pq.push(obj);
@@ -149,7 +150,7 @@ std::vector<NDObject *> BasicBlock::ToVector() {
   std::vector<NDObject *> res;
   res.reserve(size());
   int i = 0;
-  for (NDObject *iter = Begin(); iter != End(); iter = Next(iter)) {
+  for (auto iter : *this) {
     if constexpr (if_update_index) {
       iter->index_ = i++;
     }
@@ -166,14 +167,12 @@ template std::vector<NDObject *> BasicBlock::ToVector<false>();
 void BasicBlock::Export(std::vector<NDObject *> &objects) {
   objects.clear();
   objects.reserve(size());
-  int i = 0;
-  for (NDObject *iter = Begin(); iter != End(); iter = Next(iter)) {
-    iter->index_ = i++;
-    ObjectList::Prev(iter)->insn_ = nullptr;
-    iter->tail_insn_ = nullptr;
-    objects.push_back(iter);
+  for (auto op : *this) {
+    op->index_ = static_cast<int>(objects.size());
+    op->insn_ = nullptr;
+    op->tail_insn_ = nullptr;
+    objects.push_back(op);
   }
-  ObjectList::Prev(End())->insn_ = nullptr;
 }
 
 NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
@@ -181,6 +180,7 @@ NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
     return object;
   }
   ObjectList::Insert(pos, object);
+  object->index_ = capacity_++;
   SetHead(object, -1);
   AddInputs(object);
   // object should be deleted by owner
@@ -278,15 +278,9 @@ bool BasicBlock::Rebind(NDObject *user, NDObject *old, NDObject *replacement) {
 }
 
 void ReorderStore(BasicBlock &block) {
-  for (NDObject *iter = block.Begin(); iter != block.End();) {
-    if (iter->IsStore()) {
-      auto obj = iter->lhs_;
-      auto store = iter;
-      iter = block.Next(iter);
-      // If store is in right position, Move will do nothing
-      block.Move(block.Next(obj), store);
-    } else {
-      iter = block.Next(iter);
+  for (auto op : block) {
+    if (op->IsStore()) {
+      block.Move(block.Next(op->lhs_), op);
     }
   }
 }
@@ -294,10 +288,7 @@ void ReorderStore(BasicBlock &block) {
 void ReorderLoad(BasicBlock &block) {
 #ifdef DVM_ARCH_GPU
   std::unordered_set<NDObject *> moved;
-  for (NDObject *op = block.Begin(); op != block.End(); op = block.Next(op)) {
-    if (!op->IsSimd()) {
-      continue;
-    }
+  for (auto op : block.ComputeOps()) {
     op->ForInput([&block, &moved, op](NDObject *in) {
       if (in->IsLoad() && moved.insert(in).second) {
         block.Move(op, in);
@@ -305,31 +296,31 @@ void ReorderLoad(BasicBlock &block) {
     });
   }
 #else
-  uint32_t idx = 0;
-  std::unordered_map<NDObject *, std::pair<uint32_t, uint32_t>> user_idx;
-  // Get order of Load by usage
-  for (NDObject *iter = block.Begin(); iter != block.End(); iter = block.Next(iter)) {
-    iter->ForInput([&user_idx, idx](NDObject *in) {
+  struct LoadOrder {
+    NDObject *load{nullptr};
+    int first;
+    int last;
+  };
+  std::vector<LoadOrder> loads(block.capacity());
+  int pos = 0;
+  for (auto op : block) {
+    op->ForInput([&](NDObject *in) {
       if (in->IsLoad()) {
-        auto it = user_idx.find(in);
-        if (it == user_idx.end()) {
-          user_idx[in] = {idx, idx};
-        } else {
-          it->second.second = idx;
+        auto &info = loads[in->index_];
+        if (!info.load) {
+          info = {in, pos, pos};
         }
+        info.last = pos;
       }
     });
-    idx++;
+    ++pos;
   }
-  using LoadOrder = std::pair<NDObject *, uint32_t>;
-  std::vector<LoadOrder> loads;
-  loads.reserve(user_idx.size());
-  for (const auto &kv : user_idx) {
-    loads.push_back({kv.first, kv.second.first << 16 | kv.second.second});
-  }
-  std::sort(loads.begin(), loads.end(), [](const LoadOrder &a, const LoadOrder &b) { return a.second > b.second; });
-  for (auto &load : loads) {
-    block.Move(block.Begin(), load.first);
+  auto end = std::remove_if(loads.begin(), loads.end(), [](const LoadOrder &i) { return !i.load; });
+  std::sort(loads.begin(), end, [](const LoadOrder &a, const LoadOrder &b) {
+    return std::tie(a.first, a.last) > std::tie(b.first, b.last);
+  });
+  for (auto it = loads.begin(); it != end; ++it) {
+    block.Move(block.Begin(), it->load);
   }
 #endif
 }
@@ -384,7 +375,7 @@ class RmPadStore final : public NDStore {
 void InsertRemovePad(BasicBlock &block) {
   if (block.is_dynamic_) {
     bool fold_reject = false;
-    for (auto op = block.Begin(); op != block.End(); op = block.Next(op)) {
+    for (auto op : block) {
       auto obj_type = op->GetObjectType();
       if (obj_type == kConcat || obj_type == kSplitOp) {
         return;
@@ -394,7 +385,7 @@ void InsertRemovePad(BasicBlock &block) {
       }
     }
     if (fold_reject) {
-      for (auto op = block.Begin(); op != block.End(); op = block.Next(op)) {
+      for (auto op : block) {
         if (op->GetObjectType() != kStore) continue;
         auto input = op->lhs_;
         if (uint64_t item_size = ITEM_SIZE[input->type_id_]; item_size != 2 && item_size != 4) {
@@ -416,7 +407,7 @@ void InsertRemovePad(BasicBlock &block) {
   }
   size_t max_depth = 1;
   auto min_type_id = kDataTypeEnd;
-  for (NDObject *op = block.Begin(); op != block.End(); op = block.Next(op)) {
+  for (auto op : block) {
     auto obj_type = op->GetObjectType();
     if (obj_type == kConcat || obj_type == kSplitOp) {
       return;
@@ -426,13 +417,13 @@ void InsertRemovePad(BasicBlock &block) {
   }
   TileInfo info;
   info.Reset(max_depth, true);
-  for (NDObject *op = block.Begin(); op != block.End(); op = block.Next(op)) {
+  for (auto op : block) {
     if (auto ndd = op->Ndd(); ndd != nullptr && ndd->dims.size() != max_depth) {
       ndd->dims.resize(max_depth, 1);
     }
     op->TileCollect(info);
   }
-  for (NDObject *iter = block.Begin(); iter != block.End(); iter = block.Next(iter)) {
+  for (auto iter : block) {
     if (iter->GetObjectType() == kStore) {
       auto obj_id = iter->lhs_->obj_id_;
       if (obj_id == kElementAny || static_cast<int>(iter->nd_.size()) == info.lead_depth) {
@@ -488,8 +479,7 @@ void CompactPeakLiveness(BasicBlock &bb) {
 }
 
 void EliminateReshape(BasicBlock &bb) {
-  for (NDObject *it = bb.Begin(); it != bb.End(); it = bb.Next(it)) {
-    auto op = it;
+  for (auto op : bb) {
     if (op->GetObjectType() != kReshape) continue;
     auto lhs = op->lhs_;
     auto small = &lhs->nd_.dims();
@@ -541,7 +531,7 @@ void VectorDoubleBuffer(BasicBlock &bb) {
   std::vector<LoadInfo> loads;
   std::vector<NDObject *> stores;
   size_t load_num = 0;
-  for (auto op = bb.Begin(); op != bb.End(); op = bb.Next(op)) {
+  for (auto op : bb) {
     if (op->IsLoad()) {
       load_num++;
     } else if (op->IsStore()) {
@@ -553,21 +543,20 @@ void VectorDoubleBuffer(BasicBlock &bb) {
   }
   loads.reserve(load_num);
   int cur_tm = 0;
-  for (auto op = bb.Begin(); op != bb.End(); op = bb.Next(op)) {
-    if (op->IsSimd()) {
-      int end_tm = cur_tm + get_simd_span(op);
-      op->ForInput([&bb, &loads, cur_tm, end_tm, op](NDObject *in) {
-        if (in->IsLoad()) {
-          auto it = std::find_if(loads.begin(), loads.end(), [in](LoadInfo &i) { return i.load == in; });
-          if (it != loads.end()) {
-            it->end_ref = end_tm;
-          } else if (bb.is_dynamic_ || in->nd_.dims().prod() > MIN_DB_SIZE) {
-            loads.emplace_back(LoadInfo{in, op, cur_tm, end_tm});
-          }
-        }
-      });
-      cur_tm = end_tm;
-    }
+  for (auto op : bb.ComputeOps()) {
+    int end_tm = cur_tm + get_simd_span(op);
+    op->ForInput([&](NDObject *in) {
+      if (!in->IsLoad()) {
+        return;
+      }
+      auto it = std::find_if(loads.begin(), loads.end(), [in](const LoadInfo &i) { return i.load == in; });
+      if (it != loads.end()) {
+        it->end_ref = end_tm;
+      } else if (bb.is_dynamic_ || in->nd_.dims().prod() > MIN_DB_SIZE) {
+        loads.emplace_back(LoadInfo{in, op, cur_tm, end_tm});
+      }
+    });
+    cur_tm = end_tm;
   }
   auto &stuff_ops = stores;
   int total_tm = cur_tm;
@@ -617,28 +606,18 @@ void VectorDoubleBuffer(BasicBlock &bb) {
 }
 
 void DeadCodeEliminate(BasicBlock &bb) {
-  for (auto obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
-    obj->reuse_dep_ = obj->IsStore() ? 1 : 0;
-  }
-  for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
-    if (obj->reuse_dep_) {
-      obj->ForInput([](NDObject *in) { in->reuse_dep_ = 1; });
-    } else if (obj->GetObjectType() == kSplitOp && static_cast<SplitOp *>(obj)->slice_idx_ == 0) {
-      auto main = static_cast<SplitOpM *>(obj);
-      for (auto sib : main->siblings_) {
-        if (sib->reuse_dep_) {
-          main->reuse_dep_ = 1;
-          break;
-        }
+  for (auto op : bb.Reverse()) {
+    if (op->IsStore() || bb.GetUserNum(op) != 0) {
+      continue;
+    }
+    if (op->GetObjectType() == kSplitOp && static_cast<SplitOp *>(op)->slice_idx_ == 0) {
+      // The first slice owns the shape information for all its siblings.
+      const auto &siblings = static_cast<SplitOpM *>(op)->siblings_;
+      if (std::any_of(siblings.begin(), siblings.end(), [&](auto sib) { return bb.GetUserNum(sib) != 0; })) {
+        continue;
       }
     }
-  }
-  for (auto obj = bb.Begin(); obj != bb.End();) {
-    auto next = bb.Next(obj);
-    if (obj->reuse_dep_ == 0) {
-      bb.Erase(obj);
-    }
-    obj = next;
+    bb.Erase(op);
   }
 }
 
@@ -774,7 +753,7 @@ bool RepairFork(BasicBlock &bb, NDObject *fork) {
 bool RepairOneRound(BasicBlock &bb, VisitState &st) {
   st.objects.clear();
   int idx = 0;
-  for (NDObject *iter = bb.Begin(); iter != bb.End(); iter = bb.Next(iter)) {
+  for (auto iter : bb) {
     iter->index_ = idx++;
     st.objects.push_back(iter);
   }
@@ -795,7 +774,7 @@ bool RepairOneRound(BasicBlock &bb, VisitState &st) {
 
 void EliminateDiamondView(BasicBlock &bb) {
   int view_cnt = 0;
-  for (NDObject *iter = bb.Begin(); iter != bb.End(); iter = bb.Next(iter)) {
+  for (auto iter : bb) {
     if (iter->IsViewOp() && (iter->obj_id_ != kSplitOp || static_cast<SplitOp *>(iter)->slice_idx_ == 0)) {
       view_cnt++;
     }
@@ -819,8 +798,7 @@ void AxpyFusion(BasicBlock &bb) {
     return mul->GetOpType() == kMuls && !mul->IsScalarRef() && mul->lhs_->type_id_ == kFloat32 ? mul : nullptr;
   };
   std::unordered_map<IntArrayRef *, IntArrayRef *> shapes;
-  for (auto obj = bb.Begin(); obj != bb.End();) {
-    auto next = bb.Next(obj);
+  for (auto obj : bb) {
     if (auto shape = shapes.find(obj->shape_ref_); shape != shapes.end()) {
       obj->shape_ref_ = shape->second;
     }
@@ -847,7 +825,6 @@ void AxpyFusion(BasicBlock &bb) {
         bb.Erase(mul);
       }
     }
-    obj = next;
   }
 }
 

@@ -79,3 +79,14 @@ def test_reorder_load_3():
     assert (g[0].name == "Load")
     assert (g[1].name == "Load")
     assert (g[3].input(0) == g[1])
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_reorder_load_same_use_interval():
+    t = Tester()
+    t.set_passes("ReorderLoad")
+    a = t.load(np.ones(32, dtype=np.float32))
+    b = t.load(np.full(32, 3, dtype=np.float32))
+    t.store_expect(t.sub(b, a), 2.0)
+
+    assert t.run_check()
