@@ -139,9 +139,14 @@ print(z)
 更多示例包括 [BatchNorm](examples/02_batchnorm.py)、[Attention](examples/03_attention.py)
 和 [MatMul 后融合](examples/04_matmul_post_fusion.py)。
 
-Ascend 构建直接使用已安装 CANN 算子包中的 Conv2DV2。在 Ascend950（C310）上，静态 Mix Kernel 可以将 3×3 FP16 卷积、残差加和 ReLU 融合到一次调用。
-示例已在 CANN 9.2 上验证，输入使用连续 NHWC，权重使用连续 HWCN。首版支持 stride、dilation、groups 均为 1，对称 padding 取 0 或 1，
-且每个 Cube 核处理一个输出 tile 的 Conv2DV2 切分（key 256、448）。[可运行的 Conv2D 示例](examples/05_conv2d_post_fusion.py)
+在 Ascend950（C310）上，静态 Mix Kernel 可以融合稠密 FP16 3×3 卷积、通道偏置、残差加和 ReLU。
+默认输入为连续 NHWC，权重为 HWCN。设置 `nchw=True` 可直接使用连续 NCHW 输入和 OIHW 权重。
+Fixpipe 按输入布局将 FP16 结果写入 UB。Vector 后融合可通过 `k.add(conv, bias)` 加上通道偏置，
+NHWC 使用 `[C]`，NCHW 使用 `[1,C,1,1]`。残差与卷积输出同形。
+
+stride、dilation 和 groups 均为 1，对称 padding 取 0 或 1。Ascend 构建复用已安装 CANN 算子包中的 Conv2DV2。
+Mix 支持 CANN 9.2 的 M 模式 key 256、448、466，以及 256 和 448 对应的 NCHW 小卷积模板。
+每个 Cube 核可以跨空间、通道和 batch 处理多个 tile。[可运行的 Conv2D 示例](examples/05_conv2d_post_fusion.py)
 
 C++ 应用需包含 DVM 头文件并链接 `libdvm.a`，具体见 [C++ 示例](examples/cc/README.md)。
 

@@ -696,8 +696,8 @@ void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   op->group_num = core_loop_;
 }
 
-Conv2DOp::Conv2DOp(NDObject *x, NDObject *weight, int64_t padding)
-    : CubeOp(x, weight, false, false), padding_(padding) {
+Conv2DOp::Conv2DOp(NDObject *x, NDObject *weight, int64_t padding, bool nchw)
+    : CubeOp(x, weight, false, false), padding_(padding), nchw_(nchw) {
   obj_id_ = kConv2DOp;
   InferShape();
 }
@@ -705,9 +705,12 @@ Conv2DOp::Conv2DOp(NDObject *x, NDObject *weight, int64_t padding)
 void Conv2DOp::InferShape() {
   const auto *x = lhs_->shape_ref_;
   const auto *w = rhs_->shape_ref_;
-  EXCEPTION_IF(!x || !w || x->size != 4 || w->size != 4, "Conv2D requires rank-four NHWC and HWCN shapes");
-  EXCEPTION_IF(w->data[0] != 3 || w->data[1] != 3 || w->data[2] != x->data[3],
-               "Conv2D requires a 3x3 HWCN filter matching the input channels");
+  EXCEPTION_IF(!x || !w || x->size != 4 || w->size != 4, "Conv2D requires rank-four input and filter shapes");
+  const int h = nchw_ ? 2 : 1;
+  const int c = nchw_ ? 1 : 3;
+  const int kh = nchw_ ? 2 : 0;
+  EXCEPTION_IF(w->data[kh] != 3 || w->data[kh + 1] != 3 || w->data[nchw_ ? 1 : 2] != x->data[c],
+               "Conv2D requires a 3x3 filter matching the input channels and layout");
   // Bytecode indices and the native tiler use 32-bit extents.
   constexpr int64_t max_dim = std::numeric_limits<int32_t>::max();
   for (size_t i = 0; i < 4; ++i) {
@@ -716,17 +719,26 @@ void Conv2DOp::InferShape() {
   }
   shape_.Resize(4);
   shape_[0] = x->data[0];
-  shape_[1] = x->data[1] + 2 * padding_ - 2;
-  shape_[2] = x->data[2] + 2 * padding_ - 2;
-  shape_[3] = w->data[3];
-  EXCEPTION_IF(shape_[1] <= 0 || shape_[2] <= 0 || shape_[1] * shape_[2] > max_dim,
+  shape_[h] = x->data[h] + 2 * padding_ - 2;
+  shape_[h + 1] = x->data[h + 1] + 2 * padding_ - 2;
+  shape_[c] = w->data[nchw_ ? 0 : 3];
+  EXCEPTION_IF(shape_[h] <= 0 || shape_[h + 1] <= 0 || shape_[h] * shape_[h + 1] > max_dim,
                "Conv2D output spatial extent is outside the supported range");
+}
+
+bool Conv2DOp::IsChannelBias(const IntArrayRef &shape) const {
+  const size_t channel = nchw_ ? 1 : 3;
+  if (shape.size > 4 || shape.size < 4 - channel) return false;
+  for (size_t i = 0; i < shape.size; ++i) {
+    if (shape.data[i] != (i + 4 - shape.size == channel ? shape_.data[channel] : 1)) return false;
+  }
+  return true;
 }
 
 void Conv2DOp::NormalizeCube() {
   InferShape();
-  m_real_ = shape_[1] * shape_[2];
-  n_real_ = shape_[3];
+  m_real_ = nchw_ ? shape_[1] : shape_[1] * shape_[2];
+  n_real_ = nchw_ ? shape_[2] * shape_[3] : shape_[3];
   ndd_.Reset(3);
   ndd_.dims[0] = n_real_;
   ndd_.dims[1] = m_real_;
@@ -740,13 +752,13 @@ void Conv2DOp::CodeGen(vCubeOp *op, CubeTuner *) {
   *op = {};
   auto &tiling = *reinterpret_cast<vConv2DTiling *>(op + 1);
   tiling.key = 0;
-  if (auto error = GetConv2DTiling(lhs_->shape_ref_->data, shape_.data, padding_, *op, tiling)) {
+  if (auto error = GetConv2DTiling(lhs_->shape_ref_->data, shape_.data, padding_, nchw_, *op, tiling)) {
     std::string message(error);
     if (tiling.key) message += " (key " + std::to_string(tiling.key) + ")";
     DvmException(message.c_str());
   }
-  core_loop_ = block_dim_ = op->group_num;
-  EXCEPTION_IF(block_dim_ > g_system.CoreNum(CoreType::kAIC), "Conv2D tiling exceeds the available Cube cores");
+  core_loop_ = op->group_num;
+  block_dim_ = std::min<uint64_t>(core_loop_, g_system.CoreNum(CoreType::kAIC));
   m0_ = op->m0;
   n0_ = op->n0;
   op->m_real = m_real_;
@@ -758,12 +770,12 @@ void Conv2DOp::CodeGen(vCubeOp *op, CubeTuner *) {
 }
 
 NDObject *Conv2DOp::Clone(CloneHelper &h) {
-  return new Conv2DOp(h.GetClone(lhs_), h.GetClone(rhs_), padding_);
+  return new Conv2DOp(h.GetClone(lhs_), h.GetClone(rhs_), padding_, nchw_);
 }
 
 void Conv2DOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "Conv2D";
-  if (verbose) oss << "<NHWC, HWCN, padding=" << padding_ << ">";
+  if (verbose) oss << (nchw_ ? "<NCHW, OIHW" : "<NHWC, HWCN") << ", padding=" << padding_ << ">";
 }
 
 GmmOp::GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, NDObject *group_list,

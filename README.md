@@ -148,11 +148,15 @@ print(z)
 More examples cover [batch normalization](examples/02_batchnorm.py), [attention](examples/03_attention.py),
 and [matrix multiplication with post-fusion](examples/04_matmul_post_fusion.py).
 
-The Ascend build uses Conv2DV2 from the installed CANN operator package. On Ascend950 (C310), a static Mix kernel
-can fuse a 3×3 FP16 convolution with a residual add and ReLU. The example was verified with CANN 9.2 using
-contiguous NHWC activations and HWCN weights.
-The first version supports unit stride, dilation and groups, symmetric padding of 0 or 1, and Conv2DV2
-tilings that produce one output tile per Cube core (keys 256 and 448). [Runnable Conv2D example](examples/05_conv2d_post_fusion.py)
+On Ascend950 (C310), a static Mix kernel can fuse a dense FP16 3×3 convolution, channel bias, residual add and ReLU.
+The default layout is contiguous NHWC with HWCN weights. Set `nchw=True` for contiguous NCHW input and OIHW weights.
+Fixpipe writes FP16 tiles to UB in the requested layout. The Vector epilogue can add a channel bias with
+`k.add(conv, bias)` using a `[C]` load for NHWC or a `[1,C,1,1]` load for NCHW. Residuals match the full output shape.
+
+Stride, dilation and groups must be one, with symmetric padding of zero or one. The Ascend build uses Conv2DV2 from
+the installed CANN package. Mix supports CANN 9.2 M-mode keys 256, 448 and 466 and the NCHW small-kernel variants
+of 256 and 448. Each Cube core can process multiple tiles across spatial positions, channels and batches.
+[Runnable Conv2D example](examples/05_conv2d_post_fusion.py)
 
 For C++ applications, include the DVM headers and link `libdvm.a` as shown in the [C++ example](examples/cc/README.md).
 

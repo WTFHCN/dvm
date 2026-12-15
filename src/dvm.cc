@@ -1883,14 +1883,18 @@ NDObject *Kernel::ReduceScatter(NDObject *input, const Comm *comm) {
 }
 
 NDObject *Kernel::Conv2D(NDObject *x, NDObject *weight, int64_t padding) {
+  return Conv2D(x, weight, padding, false);
+}
+
+NDObject *Kernel::Conv2D(NDObject *x, NDObject *weight, int64_t padding, bool nchw) {
   EXCEPTION_IF(kernel_->KType() != kMix || kernel_->IsDynamic() || g_system.Arch() != kAiCore_C310,
                "Conv2D requires a static C310 Mix kernel");
   EXCEPTION_IF(!x || !weight || x->obj_id_ != kLoad || weight->obj_id_ != kLoad ||
                x->CheckFlag(OBJ_FLAG_LOAD_NZ) || weight->CheckFlag(OBJ_FLAG_LOAD_NZ) ||
                x->type_id_ != kFloat16 || weight->type_id_ != kFloat16,
-               "Conv2D requires contiguous FP16 NHWC and HWCN loads");
+               "Conv2D requires contiguous FP16 input and weight loads");
   EXCEPTION_IF(padding < 0 || padding > 1, "Conv2D padding must be zero or one");
-  auto obj = new Conv2DOp(x, weight, padding);
+  auto obj = new Conv2DOp(x, weight, padding, nchw);
   kernel_->Append(obj);
   return obj;
 }

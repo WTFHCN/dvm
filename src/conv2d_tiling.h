@@ -18,6 +18,6 @@
 
 namespace dvm {
 // POD boundary with CANN's host registry, which uses the old libstdc++ ABI.
-const char *GetConv2DTiling(const int64_t *input, const int64_t *output, int64_t padding, vCubeOp &cube,
+const char *GetConv2DTiling(const int64_t *input, const int64_t *output, int64_t padding, bool nchw, vCubeOp &cube,
                             vConv2DTiling &encoded);
 }  // namespace dvm

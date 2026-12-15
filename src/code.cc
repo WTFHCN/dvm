@@ -1248,7 +1248,8 @@ class DisAssembler {
   void DasCubeBody(vCubeOp *op, const std::string &indent) {
     if (op->flags & V_CUBE_FLAG_CONV2D) {
       auto tiling = reinterpret_cast<const vConv2DTiling *>(op + 1);
-      oss << indent << "Conv2D.NHWC.HWCN key=" << tiling->key << ", m0=" << op->m0 << ", n0=" << op->n0;
+      oss << indent << (tiling->nchw ? "Conv2D.NCHW.OIHW" : "Conv2D.NHWC.HWCN") << " key=" << tiling->key
+          << ", m0=" << op->m0 << ", n0=" << op->n0 << ", tiles=" << op->group_num;
       return;
     }
     oss << indent << "MatMul." << op->m_real << "x" << op->k_real << "x" << op->n_real << " "

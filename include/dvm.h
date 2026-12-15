@@ -562,11 +562,14 @@ class DVM_API Kernel {
 
   /**
    * @brief Emit a dense FP16 3x3 convolution in a static C310 Mix kernel.
-   * @param x contiguous NHWC input.
-   * @param weight contiguous HWCN filter. Stride, dilation and groups are one.
+   * @param x contiguous NHWC or NCHW input.
+   * @param weight contiguous HWCN or OIHW filter. Stride, dilation and groups are one.
    * @param padding symmetric padding, zero or one.
-   * @return NHWC FP16 result for a pointwise epilogue. Tensor operands must match its shape.
+   * @param nchw use NCHW activations and OIHW weights instead of NHWC and HWCN.
+   * @return FP16 result in the input layout. The epilogue accepts full tensors and channel bias.
    */
+  NDObject *Conv2D(NDObject *x, NDObject *weight, int64_t padding, bool nchw);
+  /// Use NHWC activations and HWCN weights.
   NDObject *Conv2D(NDObject *x, NDObject *weight, int64_t padding = 0);
 
   /**

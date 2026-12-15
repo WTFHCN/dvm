@@ -21,10 +21,13 @@
 #define V_INTRA_UB_MIX_BACKWARD_ID 5
 #define V_INTRA_BLOCK_AIV_OFFSET 16
 
-// Conv2DV2 9.2 keys select M-mode with L0 ping-pong disabled or enabled for A and B.
+// Supported CANN 9.2 Conv2DV2 M-mode tilings.
 struct vConv2DTiling {
   static constexpr uint64_t M_MODE = 256;
   static constexpr uint64_t M_MODE_L0_PINGPONG = 448;
+  static constexpr uint64_t M_MODE_AL1_PINGPONG = 466;
+  static constexpr uint64_t SMALL_KERNEL = 1ul << 24;
   uint64_t key;
+  uint64_t nchw;
   uint64_t data[48];
 };

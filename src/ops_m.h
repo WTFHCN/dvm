@@ -142,7 +142,9 @@ class CubeOp : public NDObject {
 
 class Conv2DOp : public CubeOp {
  public:
-  Conv2DOp(NDObject *x, NDObject *weight, int64_t padding);
+  Conv2DOp(NDObject *x, NDObject *weight, int64_t padding, bool nchw);
+  bool IsNchw() const { return nchw_; }
+  bool IsChannelBias(const IntArrayRef &shape) const;
   void NormalizeCube() override;
   void CodeGen(vCubeOp *code, CubeTuner *tuner) override;
   NDObject *Clone(CloneHelper &h) override;
@@ -152,6 +154,7 @@ class Conv2DOp : public CubeOp {
  private:
   void InferShape();
   int64_t padding_;
+  bool nchw_;
 };
 
 class GmmOp : public CubeOp {

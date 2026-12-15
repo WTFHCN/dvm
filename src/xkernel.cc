@@ -302,14 +302,20 @@ MixKernelBase::GenOut MixKernelBase::DoCodeGen(uint8_t *code_ptr, uint64_t core_
   } else {
     code_.BindOpFast(sload_->addr_, cube_op_->output_->addr_);
   }
-  if (cube_op_->obj_id_ == kConv2DOp) {
-    // The UB tile has padded channels even for Co=1. The visitor clips GM accesses to logical NHWC.
+  const auto *conv = cube_op_->obj_id_ == kConv2DOp ? static_cast<Conv2DOp *>(cube_op_) : nullptr;
+  if (conv) {
+    // Collapse HW in memory order. Keep broadcast axes at one so Shard can
+    // reuse the channel vector across batches and spatial positions.
+    // With a single output pixel, dense loads need the same padded stride as the Cube.
+    const bool broadcast = conv->ndd_.dims[2] > 1 || (conv->IsNchw() ? conv->n_real_ : conv->m_real_) > 1;
     for (auto op : post_fusion_->objects_) {
-      if (auto nd = op->Ndd(); nd && nd->dims.size() == 4) {
-        nd->dims[0] = cube_op_->n0_;
-        nd->dims[1] = cube_op_->m0_;
-        nd->dims[2] = nd->dims[3];
-        nd->dims.resize(3);
+      if (auto nd = op->Ndd()) {
+        auto &dims = nd->dims;
+        const bool bias = broadcast && op->obj_id_ == kLoad && conv->IsChannelBias(*op->shape_ref_);
+        dims.resize(3);
+        dims[0] = bias && conv->IsNchw() ? 1 : cube_op_->n0_;
+        dims[1] = bias && !conv->IsNchw() ? 1 : cube_op_->m0_;
+        dims[2] = bias ? 1 : cube_op_->ndd_.dims[2];
       }
       op->DimChanged();
     }
@@ -341,9 +347,12 @@ MixKernelBase::GenOut MixKernelBase::DoCodeGen(uint8_t *code_ptr, uint64_t core_
       auto subtile0 = (tile_num + 1) / 2;
       auto split_m = CeilDiv<uint64_t>(cube_op_->m0_, tile_num) * subtile0;
       auto aiv_m = RoundUp<uint64_t>(split_m, CubeOp::BLOCK_SIZE);
-      auto required = aiv_m * cube_op_->n0_ * ITEM_SIZE[cube_op_->type_id_];
+      // The second AIV skips the shared prefix of a 16-row L0C block.
+      auto prefix = conv ? split_m % CubeOp::BLOCK_SIZE : 0;
+      auto row_bytes = cube_op_->n0_ * ITEM_SIZE[cube_op_->type_id_];
+      auto required = (aiv_m + prefix) * row_bytes;
       if (required <= ub_budget) {
-        visit.ub_base_ = ub_end - required;
+        visit.ub_base_ = ub_end - aiv_m * row_bytes;
         break;
       }
       ub_budget = required;
@@ -855,14 +864,16 @@ MixKernel::~MixKernel() {
 void MixKernel::CheckConv2DEpilogue() const {
   EXCEPTION_IF(!post_fusion_ || !sload_ || !cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO),
                "Conv2D requires a fused pointwise consumer and a final Vector store");
-  const auto &output = *cube_op_->shape_ref_;
+  const auto *conv = static_cast<const Conv2DOp *>(cube_op_);
+  const auto &output = *conv->shape_ref_;
   bool has_store = false;
   for (auto op : post_fusion_->build_ops_) {
     switch (op->obj_id_) {
       case kLoad:
-        EXCEPTION_IF(op->shape_ref_->size != output.size ||
-                     !std::equal(output.data, output.data + output.size, op->shape_ref_->data),
-                     "Conv2D epilogue tensor loads must match the output shape");
+        EXCEPTION_IF(!conv->IsChannelBias(*op->shape_ref_) &&
+                       (op->shape_ref_->size != output.size ||
+                        !std::equal(output.data, output.data + output.size, op->shape_ref_->data)),
+                     "Conv2D epilogue loads must match the output shape or be a channel bias");
         break;
       case kStore:
         has_store = true;
