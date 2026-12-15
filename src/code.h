@@ -54,6 +54,9 @@ class MixVisitCoder : public VisitCoder {
 };
 
 struct RelocAddr {
+  RelocAddr() = default;
+  RelocAddr(void *gm_in) : gm(gm_in) {}
+
   void Reloc(void *dst) {
     if (reloc_) {
       *reloc_ = reinterpret_cast<uint64_t>(dst);
@@ -65,11 +68,14 @@ struct RelocAddr {
     reloc_ = static_cast<uint64_t *>(new_base) + (reloc_ - static_cast<uint64_t *>(old_base));
   }
 
-  union {  // NOTICE: bind after codegen
-    void *gm;
-    uint64_t ws;
-    const RelocAddr *op;
+  union {
+    void *gm{nullptr};
     uint64_t data;
+  };
+  // Relocation may overwrite data, so keep binding metadata separate.
+  union {  // NOTICE: bind after codegen
+    uint64_t ws{0};
+    const RelocAddr *op;
   };
   uint64_t *reloc_{nullptr};
   RelocAddr *bind_list_{nullptr};
