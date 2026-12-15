@@ -1631,15 +1631,6 @@ void VectorKernel::Dump(std::ostringstream &oss, const std::string &indent, bool
 #define OP_LIVE_D(op) (op->xbuf_ == 1)
 #define OP_LIVE_S(op) (op->xbuf_ == 2)
 
-static inline bool RhsInplaceCheck(NDObject *obj) { return obj->MetaFlags() & ObjectMeta::kRhsReuse; }
-
-static inline bool LhsInplaceCheck(NDObject *obj) {
-  if (obj->obj_id_ == kCast) {
-    return (obj->type_id_ <= obj->lhs_->type_id_);
-  }
-  return obj->MetaFlags() & ObjectMeta::kLhsReuse;
-}
-
 int64_t VectorKernel::Analyze() {
 #ifdef DVM_ARCH_GPU
   int cur_live = 0;

@@ -180,7 +180,7 @@ void ReorderLoad(BasicBlock &block);
 // For debug
 void PrintPeakLive(BasicBlock &bb);
 
-/// @brief Minimize peak liveness across independent compute components.
+/// @brief Minimize peak buffer usage across independent compute components.
 /// Use subset DP for components of up to 24 nodes and a peak-reducing heuristic for larger ones.
 void CompactPeakLiveness(BasicBlock &bb);
 
