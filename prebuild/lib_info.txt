@@ -1,3 +1,3 @@
 [lib information]
 git branch: feat/c310-conv2d-mix-v1
-commit  id: ae2ff46f551e0d7f817f31e933fe3bc68cb5f7a8
+commit  id: 56a78325b14d8ab4066619e3908dac179feaf59b
