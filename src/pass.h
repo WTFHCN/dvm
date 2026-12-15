@@ -180,11 +180,8 @@ void ReorderLoad(BasicBlock &block);
 // For debug
 void PrintPeakLive(BasicBlock &bb);
 
-/// @brief Reorder objects, to minimum peak live variables
-/// @details there are two methods now.
-/// The heuristic version is quick but sometimes give suboptimal results.
-/// The DP version is slow but give optimal results.
-/// Currently we use the heuristic method.
+/// @brief Minimize peak then total liveness for up to 24 compute nodes.
+/// Larger blocks use the heuristic and keep only strict peak improvements.
 void CompactPeakLiveness(BasicBlock &bb);
 
 /// @brief Eliminate Reshape Objects if possible
