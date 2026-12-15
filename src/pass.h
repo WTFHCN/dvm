@@ -180,8 +180,8 @@ void ReorderLoad(BasicBlock &block);
 // For debug
 void PrintPeakLive(BasicBlock &bb);
 
-/// @brief Minimize peak then total liveness for up to 24 compute nodes.
-/// Larger blocks use the heuristic and keep only strict peak improvements.
+/// @brief Minimize peak liveness across independent compute components.
+/// Use subset DP for components of up to 24 nodes and a peak-reducing heuristic for larger ones.
 void CompactPeakLiveness(BasicBlock &bb);
 
 /// @brief Eliminate Reshape Objects if possible

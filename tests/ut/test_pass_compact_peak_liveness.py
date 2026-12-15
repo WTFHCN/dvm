@@ -48,15 +48,24 @@ def test_compact_independent_branches(capfd, producer):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize("nodes, expected", [(23, 6), (24, 6), (25, 7)])
-def test_compute_node_limit(capfd, nodes, expected):
+@pytest.mark.parametrize("nodes, chain, expected", [
+    (23, 0, [7, 6]), (24, 0, [7, 6]), (25, 0, [7, 7]),
+    (24, 24, [8, 7]), (24, 33, [8, 7]),
+])
+def test_compute_node_limit(capfd, nodes, chain, expected):
     t = Tester()
     data = np.arange(-16, 16, dtype=np.float32).reshape(2, 16)
     weights = np.ones((1, 16), dtype=np.float32)
     x = t.load(data)
+    # Sharing a Load must not merge the two components, even if the first one exceeds 32 nodes.
+    if chain:
+        z = x
+        for _ in range(chain):
+            z = t.abs(z)
+        t.store_expect(z, np.abs(data), eps=0)
     weight = t.broadcast(t.load(weights), list(data.shape))
     y = t.mul(t.add(t.abs(x), t.mul(x, x)), weight)
-    # Only the compute nodes count. The two loads and the store are extra.
+    # The second component has exactly "nodes" compute nodes, excluding loads and stores.
     y = t.add(y, y)
     for _ in range(nodes - 6):
         y = t.abs(y)
@@ -64,32 +73,37 @@ def test_compute_node_limit(capfd, nodes, expected):
     t.set_passes("PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
     assert t.run_check()
     peaks = [int(line.split()[-1]) for line in capfd.readouterr().out.splitlines() if line.startswith("peak live:")]
-    assert peaks == [7, expected]
+    assert peaks == expected
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize("shared_peak", [False, True])
-def test_component_peak_budget(shared_peak):
+@pytest.mark.parametrize("tree_size", [0, 8, 25])
+def test_keep_order_on_equal_peak(tree_size):
     t = Tester()
     data = np.arange(-4, 4, dtype=np.float32)
     x = t.load(data)
     a = t.abs(x)
     b = t.add(a, x)
-    # This branch has two optima (dynamic peak, total): (3, 17) or (4, 16).
+    # Computing the square first gives this branch a dynamic peak of three.
     square = t.mul(b, b)
     b_ref = np.abs(data) + data
     t.store_expect(t.abs(square), b_ref * b_ref, eps=0)
     diff = t.sub(b, x)
     t.store_expect(t.add(a, t.add(a, diff)), 3 * np.abs(data), eps=0)
-    if shared_peak:
+    if tree_size:
         # A balanced tree forces a peak of four regardless of the first branch.
         left = t.add(t.abs(x), t.abs(x))
         right = t.add(t.abs(x), t.abs(x))
-        t.store_expect(t.abs(t.add(left, right)), 4 * np.abs(data), eps=0)
+        tree = t.add(left, right)
+        # Cover equal peaks with both exact and heuristic components.
+        for _ in range(tree_size - 7):
+            tree = t.abs(tree)
+        t.store_expect(tree, 4 * np.abs(data), eps=0)
     t.set_passes("CompactPeakLiveness")
     assert t.run_check()
     graph = t.dump()
-    assert (graph.index("Sub(") < graph.index("Mul(")) == shared_peak
+    # Even when the independent tree sets a higher peak, a tie preserves the original order.
+    assert graph.index("Mul(") < graph.index("Sub(")
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
