@@ -98,14 +98,17 @@ int StepPressure(NDObject *op, const std::vector<uint8_t> &lives, int &current, 
 
 int LivenessAnalyze(BasicBlock &bb, std::vector<uint8_t> &lives) {
   lives.assign(bb.capacity(), 0);
+  // Match VectorKernel::StaticAppend, which reserves a slot for each Load and Store.
+  int fixed = 0;
   for (NDObject *obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
     if (obj->IsLoad()) {
       lives[obj->index_] = STATIC_LIVE;
+      ++fixed;
     } else if (obj->IsStore()) {
       lives[obj->lhs_->index_] = STATIC_LIVE;
+      ++fixed;
     }
   }
-  const int fixed = std::count(lives.begin(), lives.end(), STATIC_LIVE);
   int current = 0;
   int peak = fixed;
   for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
