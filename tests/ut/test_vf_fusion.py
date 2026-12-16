@@ -298,33 +298,8 @@ def test_multi_output():
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
-@pytest.mark.parametrize("store_square", [False, True])
-def test_compact_multi_output_peak(capfd, store_square):
-    dvm.Kernel.set_vf_fusion(2)
-    t = Tester()
-    data = np.tile(np.array([-1, 1], np.float16), (8, 32))
-    shape = list(data.shape)
-    x = t.cast(t.load(data), "float32")
-    weight = t.cast(t.load(np.ones([64], np.float16)), "float32")
-    mean = t.mul(t.sum(x, [-1], True), 1.0 / 64)
-    diff = t.sub(x, t.broadcast(mean, shape))
-    square = t.mul(diff, diff)
-    scale = t.broadcast(t.sum(square, [-1], True), shape)
-    y = t.mul(t.mul(diff, scale), t.broadcast(weight, shape))
-    t.store_expect(y, data.astype(np.float32) * 64, eps=0)
-    if store_square:
-        t.store_expect(square, np.ones(shape, np.float32), eps=0)
-    t.set_passes("VfFusion", "PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
-    assert t.run_check()
-    assert "ExtOut" in t.dump()
-    # The VF writes diff and square together. A stored square already has a static buffer.
-    peaks = [int(line.split()[-1]) for line in capfd.readouterr().out.splitlines() if line.startswith("peak live:")]
-    assert peaks == ([8, 8] if store_square else [8, 7])
-
-
-@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
-def test_compact_multi_output_liveness(capfd):
+@pytest.mark.parametrize("store_square, expected", [(False, [12, 10]), (True, [12, 11])])
+def test_compact_multi_output_peak(capfd, store_square, expected):
     dvm.Kernel.set_vf_fusion(2)
     t = Tester()
     data = np.tile(np.array([-1, 1], np.float16), (8, 32))
@@ -334,19 +309,22 @@ def test_compact_multi_output_liveness(capfd):
     beta = t.cast(t.load(np.ones([64], np.float16)), "float32")
     mean = t.mul(t.sum(x, [-1], True), 1.0 / 64)
     diff = t.sub(x, t.broadcast(mean, shape))
-    var = t.mul(t.sum(t.mul(diff, diff), [-1], True), 1.0 / 64)
+    square = t.mul(diff, diff)
+    var = t.mul(t.sum(square, [-1], True), 1.0 / 64)
     rstd = t.div(1.0, t.sqrt(t.add(var, 3.0)))
     y = t.mul(t.mul(diff, t.broadcast(rstd, shape)), t.broadcast(gamma, shape))
     out = t.cast(t.add(y, t.broadcast(beta, shape)), "float16")
     t.store_expect(out, data + 1, eps=0)
     t.store_expect(mean, np.zeros([8, 1], np.float32), eps=0)
     t.store_expect(rstd, np.full([8, 1], 0.5, np.float32), eps=0)
+    # The VF writes diff and square together. A stored square already has a static buffer.
+    if store_square:
+        t.store_expect(square, np.ones(shape, np.float32), eps=0)
     t.set_passes("VfFusion", "PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
     assert t.run_check()
     assert "ExtOut" in t.dump()
-    # The VF writes diff and its square together. Moving both casts past it saves two dynamic buffers.
     peaks = [int(line.split()[-1]) for line in capfd.readouterr().out.splitlines() if line.startswith("peak live:")]
-    assert peaks == [12, 10]
+    assert peaks == expected
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')

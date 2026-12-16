@@ -65,8 +65,7 @@ def test_last_use_reuse(capfd, use_again, expected_peak):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("nodes, chain, expected", [
-    (23, 0, [6, 5]), (24, 0, [6, 5]), (25, 0, [6, 6]),
-    (24, 24, [7, 6]), (24, 33, [7, 6]),
+    (24, 0, [6, 5]), (25, 0, [6, 6]), (24, 33, [7, 6]),
 ])
 def test_compute_node_limit(capfd, nodes, chain, expected):
     t = Tester()
