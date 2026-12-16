@@ -181,7 +181,6 @@ void ReorderLoad(BasicBlock &block);
 void PrintPeakLive(BasicBlock &bb);
 
 /// @brief Minimize the peak number of live dynamic buffers across compute components.
-/// Use subset DP for components of up to 24 nodes and a peak-reducing heuristic for larger ones.
 void CompactPeakLiveness(BasicBlock &bb);
 
 /// @brief Eliminate Reshape Objects if possible
