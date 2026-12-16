@@ -33,55 +33,57 @@ inline std::vector<NDObject *> GetPreds(NDObject *obj) {
   return res;
 }
 
-constexpr int STATIC_LIVE = 2;
-constexpr int DYN_LIVE = 1;
+constexpr size_t kMaxPeakDpNodes = 24;
+using OpOrder = std::vector<NDObject *>;
+enum LiveState : uint8_t { kDead, kDynamic, kStatic };
+using Liveness = std::vector<LiveState>;
 
-// Custom writes all outputs together. Stored outputs are already in the static baseline.
-int DynamicXOutCount(const NDObject *op, const std::vector<uint8_t> &lives) {
+// Custom writes all outputs together. ExtOut tracks their subsequent uses.
+int DynamicXOutCount(const NDObject *op, const Liveness &lives) {
   if (!op->CheckFlag(OBJ_FLAG_XOUT)) return 0;
   const auto *xout = static_cast<const CustomOp *>(op)->xout_;
   int count = 0;
   for (int i = 0; i < xout->out_num; ++i) {
-    if (lives[xout->data[i]->index_] != STATIC_LIVE) ++count;
+    if (lives[xout->data[i]->index_] != kStatic) ++count;
   }
   return count;
 }
 
-// Count logical inputs and outputs together, independent of UB reuse and workspace.
-int LivenessAnalyze(BasicBlock &bb, std::vector<uint8_t> &lives) {
-  lives.assign(bb.capacity(), 0);
-  // Match VectorKernel::StaticAppend, which reserves a slot for each Load and Store.
-  int fixed = 0;
-  for (NDObject *obj = bb.Begin(); obj != bb.End(); obj = bb.Next(obj)) {
-    if (obj->IsLoad()) {
-      lives[obj->index_] = STATIC_LIVE;
-      ++fixed;
-    } else if (obj->IsStore()) {
-      lives[obj->lhs_->index_] = STATIC_LIVE;
-      ++fixed;
-    }
+// Load and Store buffers are independent of the compute order.
+Liveness StaticBuffers(BasicBlock &bb) {
+  Liveness lives(bb.capacity(), kDead);
+  for (auto op = bb.Begin(); op != bb.End(); op = bb.Next(op)) {
+    if (op->IsLoad()) lives[op->index_] = kStatic;
+    if (op->IsStore()) lives[op->lhs_->index_] = kStatic;
   }
-  int current = fixed;
-  int peak = fixed;
-  for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
-    if (!lives[obj->index_]) continue;
-    obj->ForInput([&](NDObject *input) {
-      if (!lives[input->index_]) {
-        lives[input->index_] = DYN_LIVE;
+  return lives;
+}
+
+// Recompute only the values in this block or component. Inputs and results
+// overlap at each step, regardless of in-place reuse and workspace.
+int DynamicPeak(const OpOrder &order, Liveness &lives) {
+  for (auto op : order) {
+    if (lives[op->index_] == kDynamic) lives[op->index_] = kDead;
+  }
+  int current = 0;
+  int peak = 0;
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    auto op = *it;
+    if (lives[op->index_] == kDead) continue;
+    op->ForInput([&](NDObject *input) {
+      auto &state = lives[input->index_];
+      if (state == kDead) {
+        state = kDynamic;
         ++current;
       }
     });
-    peak = std::max(peak, current + DynamicXOutCount(obj, lives));
-    if (lives[obj->index_] == DYN_LIVE) --current;
+    peak = std::max(peak, current + DynamicXOutCount(op, lives));
+    if (lives[op->index_] == kDynamic) --current;
   }
   return peak;
 }
 
-// The bitmask limit applies to each connected component, not the entire block.
-constexpr size_t kMaxPeakDpNodes = 24;
-using ComputeGroup = std::vector<NDObject *>;
-
-std::vector<ComputeGroup> SplitComputeGroups(const std::vector<NDObject *> &order, std::vector<int> &local_id) {
+std::vector<OpOrder> SplitComputeGroups(const OpOrder &order, std::vector<int> &local_id) {
   // Join compute edges before assigning bits. A shared Load does not connect two branches.
   std::vector<int> parent(local_id.size());
   auto find = [&parent](int i) {
@@ -100,7 +102,7 @@ std::vector<ComputeGroup> SplitComputeGroups(const std::vector<NDObject *> &orde
   }
 
   // Preserve the input topological order within each group, even with holes in index_ after fusion.
-  std::vector<ComputeGroup> groups;
+  std::vector<OpOrder> groups;
   std::vector<int> group_id(parent.size(), -1);
   for (auto op : order) {
     if (!op->IsSimd()) continue;
@@ -117,21 +119,20 @@ std::vector<ComputeGroup> SplitComputeGroups(const std::vector<NDObject *> &orde
 
 class PeakLivenessDP {
  public:
-  PeakLivenessDP(ComputeGroup &group, const std::vector<int> &local_id, const std::vector<uint8_t> &lives)
-      : group_(group) {
+  PeakLivenessDP(OpOrder &group, const std::vector<int> &local_id, const Liveness &lives) : group_(group) {
     nodes_.reserve(group.size());
     for (auto op : group) {
       uint32_t bit = 1u << nodes_.size();
-      Node node{op, lives[op->index_] != 0};
+      Node node{op, lives[op->index_] != kDead};
       op->ForInput([&](NDObject *input) {
         if (!input->IsSimd()) return;
         int id = local_id[input->index_];
         nodes_[id].users |= bit;
-        if (node.active && lives[input->index_] == DYN_LIVE) node.inputs |= 1u << id;
+        if (node.active && lives[input->index_] == kDynamic) node.inputs |= 1u << id;
       });
       // ExtOut nodes track subsequent uses. Charge their buffers at the producer only for this step.
       if (node.active) node.xout = DynamicXOutCount(op, lives);
-      const int required = __builtin_popcount(node.inputs) + (lives[op->index_] == DYN_LIVE) + node.xout;
+      const int required = __builtin_popcount(node.inputs) + (lives[op->index_] == kDynamic) + node.xout;
       lower_bound_ = std::max(lower_bound_, required);
       nodes_.push_back(node);
     }
@@ -187,36 +188,14 @@ class PeakLivenessDP {
     return best.peak;
   }
 
-  ComputeGroup &group_;
+  OpOrder &group_;
   int lower_bound_{0};
   std::vector<Node> nodes_;
   std::unordered_map<uint32_t, Cost> memo_;
 };
 
-// A fixed large-group schedule contributes its actual dynamic peak to the global limit.
-int GroupPeak(const ComputeGroup &group, const std::vector<int> &local_id, const std::vector<uint8_t> &lives) {
-  std::vector<bool> seen(group.size());
-  int current = 0;
-  int peak = 0;
-  for (auto it = group.rbegin(); it != group.rend(); ++it) {
-    auto op = *it;
-    if (!lives[op->index_]) continue;
-    op->ForInput([&](NDObject *input) {
-      if (lives[input->index_] != DYN_LIVE) return;
-      int id = local_id[input->index_];
-      if (!seen[id]) {
-        seen[id] = true;
-        ++current;
-      }
-    });
-    peak = std::max(peak, current + DynamicXOutCount(op, lives));
-    if (lives[op->index_] == DYN_LIVE) --current;
-  }
-  return peak;
-}
-
-int ScheduleLargeGroup(BasicBlock &bb, ComputeGroup &group, const std::vector<int> &local_id,
-                       const std::vector<uint8_t> &lives) {
+int ScheduleLargeGroup(const BasicBlock &bb, OpOrder &group, const std::vector<int> &local_id, Liveness &lives) {
+  constexpr int kDynamicInputWeight = 1000;
   // Loads are ready up front. Each compute input slot contributes one edge, including duplicates.
   struct Priority {
     int height{0};
@@ -235,7 +214,7 @@ int ScheduleLargeGroup(BasicBlock &bb, ComputeGroup &group, const std::vector<in
     p.score = -p.height;
     op->ForInput([&](NDObject *input) {
       if (input->IsSimd()) ++p.pending;
-      if (lives[input->index_] == DYN_LIVE) p.score += 1000;
+      if (lives[input->index_] == kDynamic) p.score += kDynamicInputWeight;
     });
   }
   auto compare = [&](NDObject *a, NDObject *b) { return priority(a).score < priority(b).score; };
@@ -243,7 +222,7 @@ int ScheduleLargeGroup(BasicBlock &bb, ComputeGroup &group, const std::vector<in
   for (auto op : group) {
     if (!priority(op).pending) ready.push(op);
   }
-  ComputeGroup candidate;
+  OpOrder candidate;
   candidate.reserve(group.size());
   while (!ready.empty()) {
     auto op = ready.top();
@@ -253,10 +232,11 @@ int ScheduleLargeGroup(BasicBlock &bb, ComputeGroup &group, const std::vector<in
       if (user->IsSimd() && --priority(user).pending == 0) ready.push(user);
     }
   }
-  int original = GroupPeak(group, local_id, lives);
-  int peak = GroupPeak(candidate, local_id, lives);
-  if (peak < original) group.swap(candidate);
-  return std::min(original, peak);
+  const int original = DynamicPeak(group, lives);
+  const int peak = DynamicPeak(candidate, lives);
+  if (peak >= original) return original;
+  group.swap(candidate);
+  return peak;
 }
 
 }  // namespace
@@ -626,31 +606,32 @@ void InsertRemovePad(BasicBlock &block) {
 }
 
 void PrintPeakLive(BasicBlock &bb) {
-  std::vector<uint8_t> lives;
-  std::cout << "peak live: " << LivenessAnalyze(bb, lives) << std::endl;
+  auto lives = StaticBuffers(bb);
+  std::cout << "peak live: " << DynamicPeak(bb.ToVector<false>(), lives) << std::endl;
 }
 
 void CompactPeakLiveness(BasicBlock &bb) {
-  std::vector<uint8_t> lives;
-  const auto original = LivenessAnalyze(bb, lives);
-  if (std::find(lives.begin(), lives.end(), DYN_LIVE) == lives.end()) return;
+  auto lives = StaticBuffers(bb);
   const auto original_order = bb.ToVector<false>();
+  const int original_peak = DynamicPeak(original_order, lives);
+  if (original_peak <= 1) return;
+
   std::vector<int> local_id(bb.capacity(), -1);
   auto groups = SplitComputeGroups(original_order, local_id);
+  // The large components set a lower bound for the remaining DP searches.
   int peak = 0;
   for (auto &group : groups) {
     if (group.size() > kMaxPeakDpNodes) {
       peak = std::max(peak, ScheduleLargeGroup(bb, group, local_id, lives));
     }
   }
-  // Each component can restore its order and release its memo table immediately.
   for (auto &group : groups) {
     if (group.size() > 1 && group.size() <= kMaxPeakDpNodes) {
       peak = PeakLivenessDP(group, local_id, lives).Schedule(peak);
     }
   }
 
-  std::vector<NDObject *> order;
+  OpOrder order;
   order.reserve(original_order.size());
   for (auto op : original_order) {
     if (op->IsLoad()) order.push_back(op);
@@ -659,10 +640,7 @@ void CompactPeakLiveness(BasicBlock &bb) {
   for (auto op : original_order) {
     if (op->IsStore()) order.push_back(op);
   }
-  bb.Build(order, false);
-  if (LivenessAnalyze(bb, lives) >= original) {
-    bb.Build(original_order, false);
-  }
+  if (DynamicPeak(order, lives) < original_peak) bb.Build(order, false);
 }
 
 void EliminateReshape(BasicBlock &bb) {

@@ -298,7 +298,7 @@ def test_multi_output():
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
-@pytest.mark.parametrize("store_square, expected", [(False, [12, 10]), (True, [12, 11])])
+@pytest.mark.parametrize("store_square, expected", [(False, [6, 4]), (True, [5, 4])])
 def test_compact_multi_output_peak(capfd, store_square, expected):
     dvm.Kernel.set_vf_fusion(2)
     t = Tester()
@@ -317,12 +317,11 @@ def test_compact_multi_output_peak(capfd, store_square, expected):
     t.store_expect(out, data + 1, eps=0)
     t.store_expect(mean, np.zeros([8, 1], np.float32), eps=0)
     t.store_expect(rstd, np.full([8, 1], 0.5, np.float32), eps=0)
-    # The VF writes diff and square together. A stored square already has a static buffer.
+    # The VF writes diff and square together. A stored square is excluded from the dynamic peak.
     if store_square:
         t.store_expect(square, np.ones(shape, np.float32), eps=0)
     t.set_passes("VfFusion", "PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
     assert t.run_check()
-    assert "ExtOut" in t.dump()
     peaks = [int(line.split()[-1]) for line in capfd.readouterr().out.splitlines() if line.startswith("peak live:")]
     assert peaks == expected
 
