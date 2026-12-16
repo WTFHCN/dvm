@@ -64,6 +64,18 @@ def test_last_use_reuse(capfd, use_again, expected_peak):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_peak_excludes_workspace(capfd):
+    t = Tester()
+    data = np.arange(-16, 16, dtype=np.float32).reshape(2, 16)
+    result = t.abs(t.sum(t.load(data), [-1], True))
+    t.store_expect(result, np.abs(data.sum(axis=-1, keepdims=True)), eps=0)
+    t.set_passes("CompactPeakLiveness", "PrintPeakLive")
+    assert t.run_check()
+    # One load, one store and the reduction result. The reduction workspace is excluded.
+    assert "peak live: 3" in capfd.readouterr().out.splitlines()
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("nodes, chain, expected", [
     (24, 0, [6, 5]), (25, 0, [6, 6]), (24, 33, [7, 6]),
 ])

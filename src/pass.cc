@@ -47,18 +47,14 @@ int DynamicXOutCount(const NDObject *op, const std::vector<uint8_t> &lives) {
   return count;
 }
 
-// Extra buffers at one instruction, relative to the live logical values.
+// Estimate live values only. Workspace is handled separately by the tiler.
 // Only first uses in the reverse scan can donate their storage.
 struct BufferCost {
-  int extra{0};
+  int dynamic_xout{0};
   uint32_t result_reuse{0};
-  uint32_t workspace_reuse{0};
 
   int Adjustment(uint32_t last_use) const {
-    int reuse = (last_use & result_reuse) != 0;
-    // The result and workspace cannot reuse the same input.
-    if (workspace_reuse && __builtin_popcount(last_use & workspace_reuse) > reuse) ++reuse;
-    return extra - reuse;
+    return dynamic_xout - ((last_use & result_reuse) != 0);
   }
 };
 
@@ -71,13 +67,8 @@ BufferCost GetBufferCost(const NDObject *op, const std::vector<uint8_t> &lives, 
     if (lhs && LhsInplaceCheck(op)) cost.result_reuse |= lhs;
     if (rhs && RhsInplaceCheck(op)) cost.result_reuse |= rhs;
   }
-  // Broadcast workspace is selected later by TileCollect. Count only declared workspace here.
-  if (op->CheckFlag(OBJ_FLAG_WORKSPACE)) {
-    cost.extra = static_cast<const FlexOp *>(op)->ws_num_;
-    if (op->CheckFlag(OBJ_FLAG_FLEX_INPL_WS)) cost.workspace_reuse = lhs | rhs;
-  }
 #endif
-  cost.extra += DynamicXOutCount(op, lives);
+  cost.dynamic_xout = DynamicXOutCount(op, lives);
   return cost;
 }
 
@@ -693,9 +684,6 @@ void CompactPeakLiveness(BasicBlock &bb) {
   for (auto &group : groups) {
     if (group.size() > kMaxPeakDpNodes) {
       peak = std::max(peak, ScheduleLargeGroup(bb, group, local_id, lives));
-    } else if (group.size() == 1 && lives[group.front()->index_]) {
-      // A single stored result can still require workspace.
-      peak = std::max(peak, GetBufferCost(group.front(), lives, 0, 0).extra);
     }
   }
   // Each component can restore its order and release its memo table immediately.
