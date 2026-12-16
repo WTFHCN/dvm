@@ -180,7 +180,10 @@ void ReorderLoad(BasicBlock &block);
 // For debug
 void PrintPeakLive(BasicBlock &bb);
 
-/// @brief Minimize the peak number of live dynamic buffers across compute components.
+/// @brief Reorder objects, to minimum peak live variables
+/// @details there are two methods now.
+/// The heuristic version is quick but sometimes give suboptimal results.
+/// The DP version is slow but give optimal results.
 void CompactPeakLiveness(BasicBlock &bb);
 
 /// @brief Eliminate Reshape Objects if possible

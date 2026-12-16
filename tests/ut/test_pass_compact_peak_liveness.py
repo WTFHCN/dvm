@@ -19,9 +19,12 @@ from dvm.tester import Tester
 from tests.mark_utils import arg_mark
 
 
-def read_peaks(capfd):
-    lines = capfd.readouterr().out.splitlines()
-    return [int(line.split()[-1]) for line in lines if line.startswith("peak live:")]
+def assert_liveness_compacked(capfd):
+    captured, _ = capfd.readouterr()
+    lines = captured.split('\n')
+    peak_live_before = int(lines[0][11:])
+    peak_live_after = int(lines[1][11:])
+    assert (peak_live_after < peak_live_before)
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
@@ -46,9 +49,8 @@ def test_elemwise_1(capfd, ktype):
     t.store(x9)
     t.store(x10)
     t.set_passes("PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
-    assert t.run_check()
-    before, after = read_peaks(capfd)
-    assert after < before
+    assert (t.run_check())
+    assert_liveness_compacked(capfd)
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
@@ -71,9 +73,8 @@ def test_elemwise_2(capfd):
     t.store(x9)
     t.store(x10)
     t.set_passes("PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
-    assert t.run_check()
-    before, after = read_peaks(capfd)
-    assert after < before
+    assert (t.run_check())
+    assert_liveness_compacked(capfd)
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
@@ -96,4 +97,4 @@ def test_select():
     t.store_expect(x5, np.where(sum_a > abs_a, abs_a, sum_a))
     t.store_expect(x8, np.add(log_a, sum_a, dtype=np.float32))
     t.set_passes("CompactPeakLiveness")
-    assert t.run_check()
+    assert (t.run_check())
