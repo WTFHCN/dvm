@@ -104,15 +104,6 @@ class VKernel {
 
 class DupTilingSchGen;
 
-inline bool RhsInplaceCheck(const NDObject *obj) { return obj->MetaFlags() & ObjectMeta::kRhsReuse; }
-
-inline bool LhsInplaceCheck(const NDObject *obj) {
-  if (obj->obj_id_ == kCast) {
-    return (obj->type_id_ <= obj->lhs_->type_id_);
-  }
-  return obj->MetaFlags() & ObjectMeta::kLhsReuse;
-}
-
 class VectorKernel : public VKernel {
  public:
   explicit VectorKernel(KernelType ktype, uint32_t flags) : VKernel(ktype, flags) {

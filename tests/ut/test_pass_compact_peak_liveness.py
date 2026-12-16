@@ -48,19 +48,17 @@ def test_compact_independent_branches(capfd, producer):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize("use_again, expected_peak", [(False, 3), (True, 4)])
-def test_last_use_reuse(capfd, use_again, expected_peak):
+def test_peak_counts_input_and_result(capfd):
     t = Tester()
     data = np.arange(-8, 8, dtype=np.float32)
     x = t.load(data)
     a = t.abs(x)
-    # Both operands refer to the same buffer. Add can overwrite it only if a is dead afterwards.
     twice = t.add(a, a)
-    result = t.add(twice, a if use_again else x)
-    t.store_expect(result, 2 * np.abs(data) + (np.abs(data) if use_again else data), eps=0)
+    t.store_expect(t.add(twice, x), 2 * np.abs(data) + data, eps=0)
     t.set_passes("CompactPeakLiveness", "PrintPeakLive")
     assert t.run_check()
-    assert f"peak live: {expected_peak}" in capfd.readouterr().out.splitlines()
+    # The repeated input counts once and overlaps with the result, plus two fixed slots.
+    assert "peak live: 4" in capfd.readouterr().out.splitlines()
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
@@ -77,7 +75,7 @@ def test_peak_excludes_workspace(capfd):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("nodes, chain, expected", [
-    (24, 0, [6, 5]), (25, 0, [6, 6]), (24, 33, [7, 6]),
+    (24, 0, [7, 6]), (25, 0, [7, 7]), (24, 33, [8, 7]),
 ])
 def test_compute_node_limit(capfd, nodes, chain, expected):
     t = Tester()
@@ -110,13 +108,13 @@ def test_keep_order_on_equal_peak(tree_size):
     data = np.arange(-4, 4, dtype=np.float32)
     x = t.load(data)
     a = t.abs(x)
-    # Computing the square branch first lowers this component's dynamic peak from three to two.
+    # Computing the square branch first lowers this component's dynamic peak from four to three.
     b = t.sub(a, x)
     c = t.mul(a, a)
     t.store_expect(t.abs(t.abs(c)), data * data, eps=0)
     t.store_expect(t.add(b, t.add(a, b)), 3 * np.abs(data) - 2 * data, eps=0)
     if tree_size:
-        # A balanced tree forces a peak of three regardless of the first branch.
+        # A balanced tree forces a peak of four regardless of the first branch.
         left = t.add(t.abs(x), t.abs(x))
         right = t.add(t.abs(x), t.abs(x))
         tree = t.add(left, right)

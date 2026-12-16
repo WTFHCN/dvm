@@ -47,46 +47,7 @@ int DynamicXOutCount(const NDObject *op, const std::vector<uint8_t> &lives) {
   return count;
 }
 
-// Estimate live values only. Workspace is handled separately by the tiler.
-// Only first uses in the reverse scan can donate their storage.
-struct BufferCost {
-  int dynamic_xout{0};
-  uint32_t result_reuse{0};
-
-  int Adjustment(uint32_t last_use) const {
-    return dynamic_xout - ((last_use & result_reuse) != 0);
-  }
-};
-
-BufferCost GetBufferCost(const NDObject *op, const std::vector<uint8_t> &lives, uint32_t lhs, uint32_t rhs) {
-  BufferCost cost;
-#ifndef DVM_ARCH_GPU
-  // Analyze visits lhs before rhs and only the first visit can end an input's lifetime.
-  if (op->lhs_ == op->rhs_) rhs = 0;
-  if (lives[op->index_] == DYN_LIVE) {
-    if (lhs && LhsInplaceCheck(op)) cost.result_reuse |= lhs;
-    if (rhs && RhsInplaceCheck(op)) cost.result_reuse |= rhs;
-  }
-#endif
-  cost.dynamic_xout = DynamicXOutCount(op, lives);
-  return cost;
-}
-
-// last_use uses two slot bits here and group-local value bits in the DP.
-template <typename MarkInput>
-int StepPressure(NDObject *op, const std::vector<uint8_t> &lives, int &current, MarkInput mark) {
-  uint32_t last_use = 0;
-  op->ForInput([&](NDObject *input) {
-    if (!mark(input)) return;
-    ++current;
-    if (input == op->lhs_) last_use |= 1u;
-    if (input == op->rhs_) last_use |= 2u;
-  });
-  int pressure = current + GetBufferCost(op, lives, 1u, 2u).Adjustment(last_use);
-  if (lives[op->index_] == DYN_LIVE) --current;
-  return pressure;
-}
-
+// Count logical inputs and outputs together, independent of UB reuse and workspace.
 int LivenessAnalyze(BasicBlock &bb, std::vector<uint8_t> &lives) {
   lives.assign(bb.capacity(), 0);
   // Match VectorKernel::StaticAppend, which reserves a slot for each Load and Store.
@@ -100,17 +61,18 @@ int LivenessAnalyze(BasicBlock &bb, std::vector<uint8_t> &lives) {
       ++fixed;
     }
   }
-  int current = 0;
+  int current = fixed;
   int peak = fixed;
   for (auto obj = bb.ReverseBegin(); obj != bb.ReverseEnd(); obj = bb.Prev(obj)) {
     if (!lives[obj->index_]) continue;
-    int step = StepPressure(obj, lives, current, [&](NDObject *input) {
-      auto &live = lives[input->index_];
-      if (live) return false;
-      live = DYN_LIVE;
-      return true;
+    obj->ForInput([&](NDObject *input) {
+      if (!lives[input->index_]) {
+        lives[input->index_] = DYN_LIVE;
+        ++current;
+      }
     });
-    peak = std::max(peak, fixed + step);
+    peak = std::max(peak, current + DynamicXOutCount(obj, lives));
+    if (lives[obj->index_] == DYN_LIVE) --current;
   }
   return peak;
 }
@@ -167,14 +129,9 @@ class PeakLivenessDP {
         nodes_[id].users |= bit;
         if (node.active && lives[input->index_] == DYN_LIVE) node.inputs |= 1u << id;
       });
-      auto input_bit = [&](NDObject *input) -> uint32_t {
-        if (!input || lives[input->index_] != DYN_LIVE) return 0;
-        return 1u << local_id[input->index_];
-      };
-      bool dynamic = lives[op->index_] == DYN_LIVE;
-      if (node.active) node.cost = GetBufferCost(op, lives, input_bit(op->lhs_), input_bit(op->rhs_));
-      // The cheapest possible step ends every input's lifetime here.
-      int required = __builtin_popcount(node.inputs) + dynamic + node.cost.Adjustment(node.inputs);
+      // ExtOut nodes track subsequent uses. Charge their buffers at the producer only for this step.
+      if (node.active) node.xout = DynamicXOutCount(op, lives);
+      const int required = __builtin_popcount(node.inputs) + (lives[op->index_] == DYN_LIVE) + node.xout;
       lower_bound_ = std::max(lower_bound_, required);
       nodes_.push_back(node);
     }
@@ -199,7 +156,7 @@ class PeakLivenessDP {
     bool active;
     uint32_t users{0};
     uint32_t inputs{0};  // Dynamic inputs only.
-    BufferCost cost;
+    int xout{0};
   };
   struct Cost {
     int peak{std::numeric_limits<int>::max()};
@@ -218,9 +175,7 @@ class PeakLivenessDP {
       const auto &node = nodes_[i];
       if (!(remaining & bit) || (remaining & node.users)) continue;
       auto during = live | node.inputs;
-      // Inputs not needed by the scheduled suffix have their last use here.
-      auto last_use = node.inputs & ~live;
-      int pressure = node.active ? __builtin_popcount(during) + node.cost.Adjustment(last_use) : 0;
+      int pressure = node.active ? __builtin_popcount(during) + node.xout : 0;
       if (pressure >= best.peak) continue;
       const int peak = std::max(pressure, Solve(remaining ^ bit, during & ~bit));
       if (peak < best.peak) {
@@ -246,14 +201,16 @@ int GroupPeak(const ComputeGroup &group, const std::vector<int> &local_id, const
   for (auto it = group.rbegin(); it != group.rend(); ++it) {
     auto op = *it;
     if (!lives[op->index_]) continue;
-    int step = StepPressure(op, lives, current, [&](NDObject *input) {
-      if (lives[input->index_] != DYN_LIVE) return false;
+    op->ForInput([&](NDObject *input) {
+      if (lives[input->index_] != DYN_LIVE) return;
       int id = local_id[input->index_];
-      if (seen[id]) return false;
-      seen[id] = true;
-      return true;
+      if (!seen[id]) {
+        seen[id] = true;
+        ++current;
+      }
     });
-    peak = std::max(peak, step);
+    peak = std::max(peak, current + DynamicXOutCount(op, lives));
+    if (lives[op->index_] == DYN_LIVE) --current;
   }
   return peak;
 }
