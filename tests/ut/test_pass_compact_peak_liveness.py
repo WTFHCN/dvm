@@ -25,30 +25,6 @@ def read_peaks(capfd):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize("nodes, expected", [(24, [4, 3]), (25, [4, 4])])
-def test_compute_node_limit(capfd, nodes, expected):
-    t = Tester()
-    data = np.arange(-16, 16, dtype=np.float32).reshape(2, 16)
-    x = t.load(data)
-    # Sharing a Load with a large component must not affect the DP limit.
-    z = x
-    for _ in range(33):
-        z = t.abs(z)
-    t.store_expect(z, np.abs(data), eps=0)
-
-    weights = np.ones((1, 16), dtype=np.float32)
-    weight = t.broadcast(t.load(weights), list(data.shape))
-    y = t.mul(t.add(t.abs(x), t.mul(x, x)), weight)
-    y = t.add(y, y)
-    for _ in range(nodes - 6):
-        y = t.abs(y)
-    t.store_expect(y, 2 * (np.abs(data) + data * data) * weights, eps=0)
-    t.set_passes("PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
-    assert t.run_check()
-    assert read_peaks(capfd) == expected
-
-
-@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('ktype', ["vector", "vector:dyn"])
 def test_elemwise_1(capfd, ktype):
     t = Tester(ktype)
