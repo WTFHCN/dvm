@@ -33,10 +33,11 @@ inline std::vector<NDObject *> GetPreds(NDObject *obj) {
   return res;
 }
 
+constexpr int STATIC_LIVE = 2;
+constexpr int DYN_LIVE = 1;
 constexpr size_t kMaxPeakDpNodes = 24;
 using OpOrder = std::vector<NDObject *>;
-enum LiveState : uint8_t { kDead, kDynamic, kStatic };
-using Liveness = std::vector<LiveState>;
+using Liveness = std::vector<uint8_t>;
 
 // Custom writes all outputs together. ExtOut tracks their subsequent uses.
 int DynamicXOutCount(const NDObject *op, const Liveness &lives) {
@@ -44,17 +45,17 @@ int DynamicXOutCount(const NDObject *op, const Liveness &lives) {
   const auto *xout = static_cast<const CustomOp *>(op)->xout_;
   int count = 0;
   for (int i = 0; i < xout->out_num; ++i) {
-    if (lives[xout->data[i]->index_] != kStatic) ++count;
+    if (lives[xout->data[i]->index_] != STATIC_LIVE) ++count;
   }
   return count;
 }
 
 // Load and Store buffers are independent of the compute order.
 Liveness StaticBuffers(BasicBlock &bb) {
-  Liveness lives(bb.capacity(), kDead);
+  Liveness lives(bb.capacity(), 0);
   for (auto op = bb.Begin(); op != bb.End(); op = bb.Next(op)) {
-    if (op->IsLoad()) lives[op->index_] = kStatic;
-    if (op->IsStore()) lives[op->lhs_->index_] = kStatic;
+    if (op->IsLoad()) lives[op->index_] = STATIC_LIVE;
+    if (op->IsStore()) lives[op->lhs_->index_] = STATIC_LIVE;
   }
   return lives;
 }
@@ -63,22 +64,22 @@ Liveness StaticBuffers(BasicBlock &bb) {
 // overlap at each step, regardless of in-place reuse and workspace.
 int DynamicPeak(const OpOrder &order, Liveness &lives) {
   for (auto op : order) {
-    if (lives[op->index_] == kDynamic) lives[op->index_] = kDead;
+    if (lives[op->index_] == DYN_LIVE) lives[op->index_] = 0;
   }
   int current = 0;
   int peak = 0;
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     auto op = *it;
-    if (lives[op->index_] == kDead) continue;
+    if (lives[op->index_] == 0) continue;
     op->ForInput([&](NDObject *input) {
       auto &state = lives[input->index_];
-      if (state == kDead) {
-        state = kDynamic;
+      if (state == 0) {
+        state = DYN_LIVE;
         ++current;
       }
     });
     peak = std::max(peak, current + DynamicXOutCount(op, lives));
-    if (lives[op->index_] == kDynamic) --current;
+    if (lives[op->index_] == DYN_LIVE) --current;
   }
   return peak;
 }
@@ -123,16 +124,16 @@ class PeakLivenessDP {
     nodes_.reserve(group.size());
     for (auto op : group) {
       uint32_t bit = 1u << nodes_.size();
-      Node node{op, lives[op->index_] != kDead};
+      Node node{op, lives[op->index_] != 0};
       op->ForInput([&](NDObject *input) {
         if (!input->IsSimd()) return;
         int id = local_id[input->index_];
         nodes_[id].users |= bit;
-        if (node.active && lives[input->index_] == kDynamic) node.inputs |= 1u << id;
+        if (node.active && lives[input->index_] == DYN_LIVE) node.inputs |= 1u << id;
       });
       // ExtOut nodes track subsequent uses. Charge their buffers at the producer only for this step.
       if (node.active) node.xout = DynamicXOutCount(op, lives);
-      const int required = __builtin_popcount(node.inputs) + (lives[op->index_] == kDynamic) + node.xout;
+      const int required = __builtin_popcount(node.inputs) + (lives[op->index_] == DYN_LIVE) + node.xout;
       lower_bound_ = std::max(lower_bound_, required);
       nodes_.push_back(node);
     }
@@ -214,7 +215,7 @@ int ScheduleLargeGroup(const BasicBlock &bb, OpOrder &group, const std::vector<i
     p.score = -p.height;
     op->ForInput([&](NDObject *input) {
       if (input->IsSimd()) ++p.pending;
-      if (lives[input->index_] == kDynamic) p.score += kDynamicInputWeight;
+      if (lives[input->index_] == DYN_LIVE) p.score += kDynamicInputWeight;
     });
   }
   auto compare = [&](NDObject *a, NDObject *b) { return priority(a).score < priority(b).score; };
