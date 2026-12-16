@@ -72,20 +72,10 @@ NodeIndex IndexObjects(const std::vector<NDObject *> &objects) {
   return indices;
 }
 
-std::vector<NDObject *> GetInputs(NDObject *obj) {
+std::vector<NDObject *> GetInputList(NDObject *obj) {
   std::vector<NDObject *> inputs;
   obj->ForInput([&inputs](NDObject *input) { inputs.push_back(input); });
   return inputs;
-}
-
-size_t CountInputOccurrences(NDObject *obj, NDObject *input) {
-  size_t count = 0;
-  obj->ForInput([&](NDObject *candidate) {
-    if (candidate == input) {
-      ++count;
-    }
-  });
-  return count;
 }
 
 const char *UnaryIntrinsic(int op);
@@ -108,13 +98,8 @@ bool IsSupportedCompareScalar(const CompareScalarOp *op) {
 }
 
 bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
-  if (op->type_id_ == kInt64) {
+  if (op->type_id_ == kInt64 || (op->lhs_ && op->lhs_->type_id_ == kInt64)) {
     return false;
-  }
-  for (auto *input : GetInputs(op)) {
-    if (input->type_id_ == kInt64) {
-      return false;
-    }
   }
   const auto type = op->GetObjectType();
   if (!is_dynamic || g_system.vf_fusion_ == kSameShapeMode) {
@@ -125,16 +110,13 @@ bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
         return IsSupportedBinary(static_cast<BinaryOp *>(op));
       case kBinaryS:
         return IsSupportedBinaryScalar(static_cast<BinaryScalarOp *>(op));
-      case kCast:
-        return true;
-      case kCompare:
-        return true;
       case kCompareS:
         return IsSupportedCompareScalar(static_cast<CompareScalarOp *>(op));
+      case kCast:
+      case kCompare:
       case kFma:
-        return op->type_id_ == kFloat32;
       case kSelect:
-        return GetInputs(op).size() == 3;
+        return true;
       default:
         return false;
     }
@@ -328,10 +310,12 @@ bool HasCastBoundaryBetween(const VfGraphContext &graph, const WorkingPartition 
   for (auto *node : partition.nodes) {
     const bool is_upcast = IsUpcast(node);
     const bool is_downcast = IsDowncast(node);
-    for (auto *input : GetInputs(node)) {
-      if (belongs_to_other(input) && (is_upcast || IsDowncast(input))) {
-        return true;
-      }
+    bool has_boundary = false;
+    node->ForInput([&](NDObject *input) {
+      has_boundary = has_boundary || (belongs_to_other(input) && (is_upcast || IsDowncast(input)));
+    });
+    if (has_boundary) {
+      return true;
     }
     for (auto *user : graph.bb.GetUsers(node)) {
       if (belongs_to_other(user) && (is_downcast || IsUpcast(user))) {
@@ -633,14 +617,14 @@ void AppendNodeDescriptor(std::ostringstream &stream, NDObject *node,
   stream << node->GetObjectType() << ':' << node->type_id_ << ':';
   AppendNodeAttributes(stream, node);
   stream << '(';
-  for (auto *input : GetInputs(node)) {
+  node->ForInput([&](NDObject *input) {
     if (auto it = input_ids.find(input); it != input_ids.end()) {
       stream << 'i' << it->second;
     } else {
       stream << 'n' << node_ids.at(input);
     }
     stream << ',';
-  }
+  });
   stream << ")|";
 }
 
@@ -792,7 +776,7 @@ VfProgram::VfProgram(const VfPartition &partition, std::string nspace)
       mask_name(std::string("mask_") + mask_suffix) {
   instructions.reserve(partition.nodes.size());
   for (auto *node : partition.nodes) {
-    instructions.push_back({node, GetInputs(node)});
+    instructions.push_back({node, GetInputList(node)});
   }
 }
 
@@ -1381,9 +1365,13 @@ bool ValidateCustomMetadata(NDObject *custom, const VfPartition &partition) {
       custom->type_id_ != partition.outputs.front()->type_id_) {
     return false;
   }
-  const auto custom_inputs = GetInputs(custom);
-  if (custom_inputs.size() != partition.inputs.size() ||
-      !std::equal(custom_inputs.begin(), custom_inputs.end(), partition.inputs.begin())) {
+  size_t index = 0;
+  bool inputs_match = true;
+  custom->ForInput([&](NDObject *input) {
+    inputs_match = inputs_match && index < partition.inputs.size() && input == partition.inputs[index];
+    ++index;
+  });
+  if (!inputs_match || index != partition.inputs.size()) {
     return false;
   }
   auto *custom_op = static_cast<CustomOp *>(custom);
@@ -1454,30 +1442,15 @@ bool RewritePartition(BasicBlock &bb, const VfPartition &partition, uint64_t fun
     DeleteUnownedCustom(custom);
     return false;
   }
-  NDObject *insert = bb.Insert(insertion_point, custom);
-  for (size_t i = 1; i < replacements.size(); ++i) {
-    NDObject *next = bb.Next(insert);
-    insert = bb.Insert(next, replacements[i]);
+  for (auto *op : replacements) {
+    bb.Insert(insertion_point, op);
   }
 
   NodeSet members(partition.nodes.begin(), partition.nodes.end());
   for (size_t output_index = 0; output_index < partition.outputs.size(); ++output_index) {
     auto *old = partition.outputs[output_index];
     auto *replacement = replacements[output_index];
-    const auto users = bb.GetUsers(old);
-    for (auto *user : users) {
-      if (members.count(user) != 0) {
-        continue;
-      }
-      if (is_dynamic && user->shape_ref_ == old->shape_ref_) {
-        user->shape_ref_ = replacement->shape_ref_;
-      }
-      const auto occurrences = CountInputOccurrences(user, old);
-      for (size_t occurrence = 0; occurrence < occurrences; ++occurrence) {
-        bb.UpdateInput(user, old, replacement);
-        bb.AddUser(replacement, user);
-      }
-    }
+    bb.ReplaceUsesIf(old, replacement, [&](NDObject *user) { return !members.count(user); });
   }
   for (auto it = partition.nodes.rbegin(); it != partition.nodes.rend(); ++it) {
     bb.Erase(*it);

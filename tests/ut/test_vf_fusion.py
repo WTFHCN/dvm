@@ -301,6 +301,29 @@ def test_multi_output():
     dvm.Device.arch() != "AscendC310",
     reason="VF Fusion only supports C310",
 )
+def test_double_buffer_preserves_copy_users():
+    # VF runs second to check the use list of the newly inserted Copy.
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester("vector:dyn")
+    t.set_passes("VectorDoubleBuffer", "VfFusion")
+    x = t.load([-1], "float32")
+    y = t.abs(x)
+    out = t.store(t.mul(x, t.add(y, y)))
+
+    for size in (256, 513):
+        data = np.arange(size, dtype=np.float32) % 9 - 4
+        t.input(x, data)
+        t.run()
+        graph = t.dump()
+        assert "Copy(" in graph and "Custom(" in graph
+        assert t.check(out, data * (2 * np.abs(data)))
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(
+    dvm.Device.arch() != "AscendC310",
+    reason="VF Fusion only supports C310",
+)
 def test_gelu():
     dvm.Kernel.set_vf_fusion(1)
     t = Tester()

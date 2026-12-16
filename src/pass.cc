@@ -26,22 +26,6 @@
 namespace dvm::pass {
 
 namespace {
-inline std::vector<NDObject *> GetPreds(NDObject *obj) {
-  std::vector<NDObject *> res;
-  obj->ForInput([&res](NDObject *op) { res.push_back(op); });
-  return res;
-}
-
-size_t GetInputsNum(NDObject *obj) {
-  if (obj->lhs_ == nullptr) {
-    return 0;
-  }
-  if (obj->rhs_ == nullptr) {
-    return 1;
-  }
-  return 2 + (obj->CheckFlag(OBJ_FLAG_XHS) ? static_cast<FlexOp *>(obj)->xhs_->in_num : 0);
-}
-
 constexpr int STATIC_LIVE = 2;
 constexpr int DYN_LIVE = 1;
 
@@ -156,7 +140,7 @@ BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tra
   }
   edges_.reserve(objects.size() * 2);
   for (auto obj : objects) {
-    obj->ForInput([this, obj](NDObject *pred) { this->AddUser(pred, obj); });
+    AddInputs(obj);
   }
 }
 
@@ -198,9 +182,7 @@ NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
   }
   ObjectList::Insert(pos, object);
   SetHead(object, -1);
-  for (auto pred : GetPreds(object)) {
-    AddUser(pred, object);
-  }
+  AddInputs(object);
   // object should be deleted by owner
   news_.push_back(object);
   return object;
@@ -209,26 +191,18 @@ NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
 void BasicBlock::Erase(NDObject *object) {
   ObjectList::Erase(object);
   SetHead(object, -1);
-  for (auto pred : GetPreds(object)) {
-    RemoveEdge(pred, object);
-  }
+  DelInputs(object);
   dels_.push_back(object);
 }
 
 void BasicBlock::RemoveEdge(NDObject *pred, NDObject *user) {
-  auto idx = GetHead(pred);
-  auto last = idx;
-  while (idx != -1) {
-    if (edges_[idx].user == user) {
-      if (idx == GetHead(pred)) {
-        SetHead(pred, edges_[idx].next);
-      } else {
-        edges_[last].next = edges_[idx].next;
-      }
+  int prev = -1;
+  for (int i = GetHead(pred); i != -1; i = edges_[i].next) {
+    if (edges_[i].user == user) {
+      UnlinkEdge(pred, prev, edges_[i].next);
       return;
     }
-    last = idx;
-    idx = edges_[idx].next;
+    prev = i;
   }
 }
 
@@ -242,60 +216,65 @@ NDObject *BasicBlock::Move(NDObject *pos, NDObject *obj) {
 }
 
 void BasicBlock::UpdateInput(NDObject *obj, NDObject *old, NDObject *update) {
-  auto Rebind = [this, old, update, obj](NDObject *&slot) {
+  ReplaceUsesIf(old, update, [obj](NDObject *user) { return user == obj; });
+}
+
+bool BasicBlock::Rebind(NDObject *user, NDObject *old, NDObject *replacement) {
+  auto replace = [&](NDObject *&input) {
+    if (input != old) {
+      return false;
+    }
     if (tracker_) {
-      tracker_->Record(&slot);
+      tracker_->Record(&input);
     }
-    slot = update;
-    RemoveEdge(old, obj);
-    AddUser(update, obj);
+    input = replacement;
+    return true;
   };
-  if (obj->GetObjectType() == kConcat) {
-    for (auto &s : static_cast<ConcatOp *>(obj)->slices_) {
-      if (s.input == old) {
-        s.input = update;
+
+  // Replace one operand per edge, including repeated inputs such as Add(x, x).
+  const bool replace_lhs = user->lhs_ == old;
+  bool replaced = false;
+  user->ForInput([&](NDObject *&input) {
+    if (!replaced) {
+      replaced = replace(input);
+    }
+  });
+  // A load binding is a dependency without a corresponding operand.
+  if (!replaced) {
+    return false;
+  }
+  if (user->GetObjectType() == kConcat) {
+    for (auto &slice : static_cast<ConcatOp *>(user)->slices_) {
+      if (replace(slice.input)) {
+        break;
       }
     }
   }
-  if (obj->lhs_ == old) {
-    Rebind(obj->lhs_);
-    if (obj->SharedNdd()) {
-      auto old_ndd = obj->nd_.data;
-      auto new_ndd = update->nd_.data;
-      if (old_ndd != new_ndd) {
-        std::vector<NDObject *> stack = {obj};
-        while (!stack.empty()) {
-          auto top = stack.back();
-          stack.pop_back();
-          top->nd_.data = new_ndd;
-          auto users = GetUsers(top);
-          for (auto op : users) {
-            if (op->nd_.data == old_ndd) {
-              stack.push_back(op);
-            }
-          }
-        }
-      }
-    }
-    return;
-  } else if (obj->rhs_ == old) {
-    Rebind(obj->rhs_);
-    return;
-  } else {
-    // ops with extended inputs (xhs_)
-    ASSERT(obj->flags_ & OBJ_FLAG_XHS);
-    auto xhs = static_cast<FlexOp *>(obj)->xhs_;
-    if (xhs != nullptr) {
-      for (int i = 0; i < xhs->in_num; ++i) {
-        if (xhs->data[i] == old) {
-          Rebind(xhs->data[i]);
-          return;
-        }
+  if (is_dynamic_ && user->shape_ref_ == old->shape_ref_) {
+    user->shape_ref_ = replacement->shape_ref_;
+  }
+
+  // Only the first operand can supply a shared shape descriptor.
+  if (!replace_lhs || !user->SharedNdd()) {
+    return true;
+  }
+  auto from = user->nd_.data;
+  auto to = replacement->nd_.data;
+  if (from == to) {
+    return true;
+  }
+  std::vector<NDObject *> stack{user};
+  while (!stack.empty()) {
+    auto top = stack.back();
+    stack.pop_back();
+    top->nd_.data = to;
+    for (auto op : GetUsers(top)) {
+      if (op->nd_.data == from) {
+        stack.push_back(op);
       }
     }
   }
-  RemoveEdge(old, obj);
-  AddUser(update, obj);
+  return true;
 }
 
 void ReorderStore(BasicBlock &block) {
@@ -480,11 +459,8 @@ void InsertRemovePad(BasicBlock &block) {
         } else {
           auto remove_pad = new RemovePadOp(iter->lhs_);
           remove_pad->nd_ = iter->lhs_->nd_;
-          if (auto tracker = block.Tracker()) {
-            tracker->Record(&iter->lhs_);
-          }
-          iter->lhs_ = remove_pad;
           block.Insert(iter, remove_pad);
+          block.UpdateInput(iter, remove_pad->lhs_, remove_pad);
         }
       }
     }
@@ -540,9 +516,7 @@ void EliminateReshape(BasicBlock &bb) {
         }
       }
     }
-    for (auto succ : bb.GetUsers(op)) {
-      bb.UpdateInput(succ, op, lhs);
-    }
+    bb.ReplaceAllUses(op, lhs);
     bb.Erase(op);
   }
 }
@@ -616,10 +590,8 @@ void VectorDoubleBuffer(BasicBlock &bb) {
     auto load = info->load;
     auto copy = new CopyOp(load);
     copy->Normalize(stuff_ops);
-    for (auto succ : bb.GetUsers(load)) {
-      bb.UpdateInput(succ, load, copy);
-    }
     bb.Insert(info->start_ref_op, copy);
+    bb.ReplaceAllUses(load, copy);
     auto end_tm = info->start_ref + 1;
     info->end_ref = end_tm;
     for (auto &i : loads) {
@@ -637,8 +609,8 @@ void VectorDoubleBuffer(BasicBlock &bb) {
     if (int span = get_simd_span(input); span > MIN_DB_SPAN && span + STORE_SPAN > total_tm) {
       auto copy = new CopyOp(input);
       copy->Normalize(stuff_ops);
-      bb.UpdateInput(store, input, copy);
       bb.Insert(bb.Next(input), copy);
+      bb.UpdateInput(store, input, copy);
       total_tm++;
     }
   }
@@ -870,9 +842,7 @@ void AxpyFusion(BasicBlock &bb) {
           ASSERT(stuff.empty());
         }
         bb.Insert(obj, fused);
-        for (auto user : bb.GetUsers(obj)) {
-          bb.UpdateInput(user, obj, fused);
-        }
+        bb.ReplaceAllUses(obj, fused);
         bb.Erase(obj);
         bb.Erase(mul);
       }
