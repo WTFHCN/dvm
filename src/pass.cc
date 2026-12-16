@@ -134,13 +134,13 @@ class PeakLivenessDP {
       // ExtOut nodes track subsequent uses. Charge their buffers at the producer only for this step.
       if (node.active) node.xout = DynamicXOutCount(op, lives);
       const int required = __builtin_popcount(node.inputs) + (lives[op->index_] == DYN_LIVE) + node.xout;
-      lower_bound_ = std::max(lower_bound_, required);
+      stop_at_peak_ = std::max(stop_at_peak_, required);
       nodes_.push_back(node);
     }
   }
 
-  int Schedule(int lower_bound) {
-    lower_bound_ = std::max(lower_bound_, lower_bound);
+  int Schedule(int scheduled_peak) {
+    stop_at_peak_ = std::max(stop_at_peak_, scheduled_peak);
     uint32_t remaining = (1u << group_.size()) - 1;
     const int peak = Solve(remaining, 0);
     size_t end = group_.size();
@@ -149,7 +149,7 @@ class PeakLivenessDP {
       group_[--end] = nodes_[i].op;
       remaining ^= 1u << i;
     }
-    return std::max(lower_bound_, peak);
+    return std::max(stop_at_peak_, peak);
   }
 
  private:
@@ -183,14 +183,14 @@ class PeakLivenessDP {
       if (peak < best.peak) {
         best = {peak, i};
         // A smaller component peak cannot reduce the block peak further.
-        if (peak <= lower_bound_) break;
+        if (peak <= stop_at_peak_) break;
       }
     }
     return best.peak;
   }
 
   OpOrder &group_;
-  int lower_bound_{0};
+  int stop_at_peak_{0};
   std::vector<Node> nodes_;
   std::unordered_map<uint32_t, Cost> memo_;
 };
