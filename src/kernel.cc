@@ -1675,52 +1675,31 @@ static int SelectReuseInput(CustomOp *op, uint64_t candidates) {
   return best;
 }
 
-template <bool record, typename LastUse>
-static void AnalyzeCustom(CustomOp *custom, LastUse last_use, int &cur_live, int &live_peak) {
-  // Walk backwards to the inputs, then count all outputs at the Custom op together.
-  cur_live -= OP_LIVE_D(custom);
-  uint64_t available = 0;
-  for (size_t i = 0; i < custom->InputCount(); ++i) {
-    if (last_use(custom, custom->Input(i))) {
-      available |= 1ull << i;
-      ++cur_live;
-    }
-  }
-
-  int peak = cur_live + custom->ws_num_;
+// Bits 0 and 1 of free_inputs are lhs and rhs, followed by xhs.
+// A matched input backs its output, so count the buffer only once at the peak.
+template <bool record>
+static int MatchCustomOutputs(CustomOp *custom, uint64_t &free_inputs) {
+  int reused = 0;
   auto table = custom->ReuseTable();
   for (size_t i = 0; i < custom->OutputCount(); ++i) {
     auto out = custom->Output(i);
-    auto &row = table[i];
-    int input = OP_LIVE_D(out) ? SelectReuseInput(custom, row.input_mask & available) : -1;
+    int input = OP_LIVE_D(out) ? SelectReuseInput(custom, table[i].input_mask & free_inputs) : -1;
     if (input >= 0) {
-      available &= ~(1ull << input);
-    } else if (!OP_LIVE_S(out)) {
-      // Even an unused ExtOut needs a destination for the Custom store.
-      ++peak;
+      free_inputs &= ~(1ull << input);
+      ++reused;
     }
     if constexpr (record) {
-      row.selected = input;
+      table[i].selected = input;
       if (input >= 0) {
         out->reuse_dep_ = 0;
         custom->Input(input)->reuse_dep_ = out->index_;
       }
     }
-    OP_KILL(out);
-  }
-  live_peak = std::max(live_peak, peak);
-
-  if constexpr (record) {
-    if (available & 1u) {
-      custom->flags_ |= OBJ_FLAG_FREE_LHS;
-    }
-    if (available & 2u) {
-      custom->flags_ |= OBJ_FLAG_FREE_RHS;
-    }
-    if (custom->xhs_) {
-      custom->xhs_->free_mask = static_cast<uint32_t>(available >> 2);
+    if (i > 0) {
+      OP_KILL(out);
     }
   }
+  return reused;
 }
 
 int64_t VectorKernel::Analyze() {
@@ -1809,15 +1788,9 @@ int64_t VectorKernel::Analyze() {
         op->flags_ |= OBJ_FLAG_DEAD;
         continue;
       }
-      if (op->obj_id_ == kCustom) {
-        auto custom = static_cast<CustomOp *>(op);
-        if (custom->ReuseTable() != nullptr) {
-          AnalyzeCustom<true>(custom, LivenessEnd, cur_live, live_peak);
-          continue;
-        }
-      }
+      const bool custom_reuse = op->obj_id_ == kCustom && static_cast<CustomOp *>(op)->ReuseTable() != nullptr;
       int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;
-      if (!(op->flags_ & (OBJ_FLAG_WORKSPACE | OBJ_FLAG_XHS | OBJ_FLAG_XOUT))) {
+      if (!custom_reuse && !(op->flags_ & (OBJ_FLAG_WORKSPACE | OBJ_FLAG_XHS | OBJ_FLAG_XOUT))) {
         if (auto kill = op->lhs_; kill && LivenessEnd(op, kill)) {
           if (reuse_flag == REUSE_READY && LhsInplaceCheck(op)) {
             op->flags_ |= OBJ_FLAG_REUSE_LHS;
@@ -1846,6 +1819,8 @@ int64_t VectorKernel::Analyze() {
       } else {
         auto flex = static_cast<FlexOp *>(op);
         int ws_num = flex->ws_num_;
+        uint64_t free_inputs = 0;
+        const bool inplace_ws = !custom_reuse && (op->flags_ & OBJ_FLAG_FLEX_INPL_WS);
         if (auto kill = op->lhs_; kill && LivenessEnd(op, kill)) {
           if (reuse_flag == REUSE_READY && LhsInplaceCheck(op)) {
             op->flags_ |= OBJ_FLAG_REUSE_LHS;
@@ -1853,14 +1828,14 @@ int64_t VectorKernel::Analyze() {
             op->reuse_dep_ = 0;
             kill->reuse_dep_ = op->index_;
           } else {
-            if (op->flags_ & OBJ_FLAG_FLEX_INPL_WS) {
+            if (inplace_ws) {
               op->flags_ |= OBJ_FLAG_FLEX_REUSE_WS;
               op->reuse_dep_ = 0;
               op->lhs_->reuse_dep_ = op->index_;
               flex->wss_[0] = 0;
               ws_num--;
             } else {
-              op->flags_ |= OBJ_FLAG_FREE_LHS;
+              free_inputs |= OBJ_FLAG_FREE_LHS;
             }
             cur_live++;
           }
@@ -1872,25 +1847,24 @@ int64_t VectorKernel::Analyze() {
             op->reuse_dep_ = 0;
             kill->reuse_dep_ = op->index_;
           } else {
-            if ((op->flags_ & (OBJ_FLAG_FLEX_INPL_WS | OBJ_FLAG_FLEX_REUSE_WS)) == OBJ_FLAG_FLEX_INPL_WS) {
+            if (inplace_ws && !(op->flags_ & OBJ_FLAG_FLEX_REUSE_WS)) {
               op->flags_ |= OBJ_FLAG_FLEX_REUSE_WS;
               op->reuse_dep_ = 0;
               op->lhs_->reuse_dep_ = op->index_;
               flex->wss_[0] = 1;
               ws_num--;
             } else {
-              op->flags_ |= OBJ_FLAG_FREE_RHS;
+              free_inputs |= OBJ_FLAG_FREE_RHS;
             }
             cur_live++;
           }
         }
         if (op->flags_ & OBJ_FLAG_XHS) {
-          auto xhs = static_cast<FlexOp *>(op)->xhs_;
-          xhs->free_mask = 0;
+          auto xhs = flex->xhs_;
           for (int i = 0; i < xhs->in_num; ++i) {
             if (LivenessEnd(op, xhs->data[i])) {
               cur_live++;
-              xhs->free_mask |= (1u << i);
+              free_inputs |= 1ull << (i + 2);
             }
           }
         }
@@ -1900,6 +1874,13 @@ int64_t VectorKernel::Analyze() {
           for (int i = 0; i < xout->out_num; ++i) {
             if (!OP_LIVE_S(xout->data[i])) flex_live++;
           }
+        }
+        if (custom_reuse) {
+          flex_live -= MatchCustomOutputs<true>(static_cast<CustomOp *>(op), free_inputs);
+        }
+        op->flags_ |= free_inputs & (OBJ_FLAG_FREE_LHS | OBJ_FLAG_FREE_RHS);
+        if (flex->xhs_) {
+          flex->xhs_->free_mask = static_cast<uint32_t>(free_inputs >> 2);
         }
         if (flex_live + ws_num > live_peak) {
           live_peak = flex_live + ws_num;
@@ -2073,15 +2054,9 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
     if (!OP_LIVE(op)) {
       continue;
     }
-    if (op->obj_id_ == kCustom) {
-      auto custom = static_cast<CustomOp *>(op);
-      if (custom->ReuseTable() != nullptr) {
-        AnalyzeCustom<false>(custom, LivenessEnd, cur_live, live_peak);
-        continue;
-      }
-    }
+    const bool custom_reuse = op->obj_id_ == kCustom && static_cast<CustomOp *>(op)->ReuseTable() != nullptr;
     int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;
-    if (!(op->flags_ & (OBJ_FLAG_WORKSPACE | OBJ_FLAG_XHS | OBJ_FLAG_XOUT))) {
+    if (!custom_reuse && !(op->flags_ & (OBJ_FLAG_WORKSPACE | OBJ_FLAG_XHS | OBJ_FLAG_XOUT))) {
       if (auto kill = op->lhs_; kill && LivenessEnd(op, kill)) {
         if (reuse_flag == REUSE_READY && LhsInplaceCheck(op)) {
           reuse_flag = REUSE_SUCC;
@@ -2102,12 +2077,16 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
     } else {
       auto flex = static_cast<FlexOp *>(op);
       int ws_num = flex->ws_num_;
+      uint64_t free_inputs = 0;
+      const bool inplace_ws = !custom_reuse && (op->flags_ & OBJ_FLAG_FLEX_INPL_WS);
       if (auto kill = op->lhs_; kill && LivenessEnd(op, kill)) {
         if (reuse_flag == REUSE_READY && LhsInplaceCheck(op)) {
           reuse_flag = REUSE_SUCC;
         } else {
-          if (op->flags_ & OBJ_FLAG_FLEX_INPL_WS) {
+          if (inplace_ws) {
             ws_num--;
+          } else {
+            free_inputs |= OBJ_FLAG_FREE_LHS;
           }
           cur_live++;
         }
@@ -2116,17 +2095,22 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
         if (reuse_flag == REUSE_READY && RhsInplaceCheck(op)) {
           reuse_flag = REUSE_SUCC;
         } else {
-          if ((op->flags_ & (OBJ_FLAG_FLEX_INPL_WS | OBJ_FLAG_FLEX_REUSE_WS)) == OBJ_FLAG_FLEX_INPL_WS) {
+          if (inplace_ws && !(op->flags_ & OBJ_FLAG_FLEX_REUSE_WS)) {
             ws_num--;
+          } else {
+            free_inputs |= OBJ_FLAG_FREE_RHS;
           }
           cur_live++;
         }
       }
       if (op->flags_ & OBJ_FLAG_XHS) {
-        auto xhs = static_cast<FlexOp *>(op)->xhs_;
+        auto xhs = flex->xhs_;
         for (int i = 0; i < xhs->in_num; ++i) {
           if (LivenessEnd(op, xhs->data[i])) {
             cur_live++;
+            if (custom_reuse) {
+              free_inputs |= 1ull << (i + 2);
+            }
           }
         }
       }
@@ -2136,6 +2120,9 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
         for (int i = 0; i < xout->out_num; ++i) {
           if (!OP_LIVE_S(xout->data[i])) flex_live++;
         }
+      }
+      if (custom_reuse) {
+        flex_live -= MatchCustomOutputs<false>(static_cast<CustomOp *>(op), free_inputs);
       }
       if (flex_live + ws_num > live_peak) {
         live_peak = flex_live + ws_num;

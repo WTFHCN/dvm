@@ -1494,7 +1494,6 @@ class DVM_EXPORT CustomOp : public FlexOp {
 
   NDObject *Input(size_t i) const { return i == 0 ? lhs_ : i == 1 ? rhs_ : xhs_->data[i - 2]; }
   NDObject *Output(size_t i) { return i == 0 ? static_cast<NDObject *>(this) : xout_->data[i - 1]; }
-  size_t InputCount() const { return xhs_ ? 2 + xhs_->in_num : (rhs_ ? 2 : 1); }
   size_t OutputCount() const { return xout_ ? 1 + xout_->out_num : 1; }
 
   // One row per output, starting with the main output. Bit j permits reuse of Input(j).
