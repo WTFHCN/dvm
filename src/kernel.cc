@@ -1652,17 +1652,9 @@ static inline bool LhsInplaceCheck(NDObject *obj) {
   return obj->MetaFlags() & ObjectMeta::kLhsReuse;
 }
 
-static inline CustomOp *CustomWithReuse(NDObject *op) {
-  if (op->obj_id_ != kCustom) {
-    return nullptr;
-  }
-  auto custom = static_cast<CustomOp *>(op);
-  return custom->ReuseTable() ? custom : nullptr;
-}
-
 // ExtOut is allocated by its producer. Keep its storage class for the reuse decision.
 static inline void KillResult(NDObject *op) {
-  if (op->obj_id_ != kExtOut || !CustomWithReuse(op->lhs_)) {
+  if (op->obj_id_ != kExtOut || !op->lhs_->CheckFlag(OBJ_FLAG_CUSTOM_REUSE)) {
     OP_KILL(op);
   }
 }
@@ -1817,8 +1809,8 @@ int64_t VectorKernel::Analyze() {
         op->flags_ |= OBJ_FLAG_DEAD;
         continue;
       }
-      if (auto custom = CustomWithReuse(op)) {
-        AnalyzeCustom<true>(custom, LivenessEnd, cur_live, live_peak);
+      if (op->obj_id_ == kCustom && op->CheckFlag(OBJ_FLAG_CUSTOM_REUSE)) {
+        AnalyzeCustom<true>(static_cast<CustomOp *>(op), LivenessEnd, cur_live, live_peak);
         continue;
       }
       int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;
@@ -2078,8 +2070,8 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
     if (!OP_LIVE(op)) {
       continue;
     }
-    if (auto custom = CustomWithReuse(op)) {
-      AnalyzeCustom<false>(custom, LivenessEnd, cur_live, live_peak);
+    if (op->obj_id_ == kCustom && op->CheckFlag(OBJ_FLAG_CUSTOM_REUSE)) {
+      AnalyzeCustom<false>(static_cast<CustomOp *>(op), LivenessEnd, cur_live, live_peak);
       continue;
     }
     int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;
