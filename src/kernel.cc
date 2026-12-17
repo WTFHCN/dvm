@@ -23,7 +23,6 @@
 #include "kernel.h"
 #include "schedule.h"
 #include "xkernel.h"
-#include "vf_fusion.h"
 #include "msprof.h"
 
 namespace dvm {
@@ -1035,14 +1034,15 @@ class CodeGenHelper {
   }
 
   NDObject *AllocOutXBuf(NDObject *op, size_t output_index = 0) {
-    auto obj = output_index == 0 ? op : static_cast<CustomOp *>(op)->xout_->data[output_index - 1];
+    auto custom = op->obj_id_ == kCustom ? static_cast<CustomOp *>(op) : nullptr;
+    auto obj = custom ? custom->Output(output_index) : op;
     if (obj->flags_ & OBJ_FLAG_STC_ALLOC) {
       AllocStaticXBuf(obj);
       return nullptr;
     }
     NDObject *reuse = nullptr;
-    if (op->CheckFlag(OBJ_FLAG_VF_FUSION)) {
-      reuse = static_cast<pass::VfFusionOp *>(op)->ReuseInput(output_index);
+    if (custom) {
+      reuse = custom->ReuseInput(output_index);
     } else if (obj->flags_ & OBJ_FLAG_REUSE_LHS) {
       reuse = obj->lhs_;
     } else if (obj->flags_ & OBJ_FLAG_REUSE_RHS) {
@@ -1648,29 +1648,31 @@ static inline bool LhsInplaceCheck(NDObject *obj) {
   return obj->MetaFlags() & ObjectMeta::kLhsReuse;
 }
 
-// ExtOut is allocated by its producer. Keep its storage class until we visit the VF.
+static inline CustomOp *CustomWithReuse(NDObject *op) {
+  if (op->obj_id_ != kCustom) {
+    return nullptr;
+  }
+  auto custom = static_cast<CustomOp *>(op);
+  return custom->ReuseTable() ? custom : nullptr;
+}
+
+// ExtOut is allocated by its producer. Keep its storage class for the reuse decision.
 static inline void KillResult(NDObject *op) {
-  if (op->obj_id_ != kExtOut || !op->lhs_->CheckFlag(OBJ_FLAG_VF_FUSION)) {
+  if (op->obj_id_ != kExtOut || !CustomWithReuse(op->lhs_)) {
     OP_KILL(op);
   }
 }
 
-// Each VF chunk loads all inputs before storing. Equal or narrower stores
-// cannot overwrite unread elements. Prefer the smallest fit for multi-output VFs.
-static int FindVfReuseInput(pass::VfFusionOp *vf, NDObject *out, uint32_t candidates) {
-  const auto out_size = ITEM_SIZE[out->type_id_];
-  auto best_size = std::numeric_limits<uint64_t>::max();
+// Prefer the smallest eligible input so wider inputs remain available to later outputs.
+static int SelectReuseInput(CustomOp *op, uint64_t candidates) {
   int best = -1;
+  auto best_size = std::numeric_limits<uint64_t>::max();
   while (candidates) {
-    int index = __builtin_ctz(candidates);
-    auto in = vf->Input(index);
-    const auto in_size = ITEM_SIZE[in->type_id_];
-    if (in_size >= out_size && in_size < best_size && in->nd_.dims() == out->nd_.dims()) {
-      if (in_size == out_size) {
-        return index;
-      }
+    int index = __builtin_ctzll(candidates);
+    auto size = ITEM_SIZE[op->Input(index)->type_id_];
+    if (size < best_size) {
       best = index;
-      best_size = in_size;
+      best_size = size;
     }
     candidates &= candidates - 1;
   }
@@ -1678,29 +1680,35 @@ static int FindVfReuseInput(pass::VfFusionOp *vf, NDObject *out, uint32_t candid
 }
 
 template <bool record, typename LastUse>
-static void AnalyzeVf(pass::VfFusionOp *vf, LastUse last_use, int &cur_live, int &live_peak) {
-  // Walk backwards to the inputs, then count all outputs at the VF together.
-  cur_live -= OP_LIVE_D(vf);
-  uint32_t available = 0;
-  for (size_t i = 0; i < vf->InputCount(); ++i) {
-    if (last_use(vf, vf->Input(i))) {
-      available |= 1u << i;
+static void AnalyzeCustom(CustomOp *custom, LastUse last_use, int &cur_live, int &live_peak) {
+  // Walk backwards to the inputs, then count all outputs at the Custom op together.
+  cur_live -= OP_LIVE_D(custom);
+  uint64_t available = 0;
+  for (size_t i = 0; i < custom->InputCount(); ++i) {
+    if (last_use(custom, custom->Input(i))) {
+      available |= 1ull << i;
       ++cur_live;
     }
   }
 
-  int peak = cur_live;
-  for (size_t i = 0; i < vf->OutputCount(); ++i) {
-    auto out = vf->Output(i);
-    int input = OP_LIVE_D(out) ? FindVfReuseInput(vf, out, available) : -1;
+  int peak = cur_live + custom->ws_num_;
+  auto table = custom->ReuseTable();
+  for (size_t i = 0; i < custom->OutputCount(); ++i) {
+    auto out = custom->Output(i);
+    auto &row = table[i];
+    int input = OP_LIVE_D(out) ? SelectReuseInput(custom, row.input_mask & available) : -1;
     if (input >= 0) {
-      available &= ~(1u << input);
+      available &= ~(1ull << input);
     } else if (!OP_LIVE_S(out)) {
-      // Even an unused ExtOut needs a destination for the VF store.
+      // Even an unused ExtOut needs a destination for the Custom store.
       ++peak;
     }
     if constexpr (record) {
-      vf->SetReuseInput(i, input);
+      row.selected = input;
+      if (input >= 0) {
+        out->reuse_dep_ = 0;
+        custom->Input(input)->reuse_dep_ = out->index_;
+      }
     }
     OP_KILL(out);
   }
@@ -1708,13 +1716,13 @@ static void AnalyzeVf(pass::VfFusionOp *vf, LastUse last_use, int &cur_live, int
 
   if constexpr (record) {
     if (available & 1u) {
-      vf->flags_ |= OBJ_FLAG_FREE_LHS;
+      custom->flags_ |= OBJ_FLAG_FREE_LHS;
     }
     if (available & 2u) {
-      vf->flags_ |= OBJ_FLAG_FREE_RHS;
+      custom->flags_ |= OBJ_FLAG_FREE_RHS;
     }
-    if (vf->xhs_) {
-      vf->xhs_->free_mask = available >> 2;
+    if (custom->xhs_) {
+      custom->xhs_->free_mask = static_cast<uint32_t>(available >> 2);
     }
   }
 }
@@ -1805,8 +1813,8 @@ int64_t VectorKernel::Analyze() {
         op->flags_ |= OBJ_FLAG_DEAD;
         continue;
       }
-      if (op->CheckFlag(OBJ_FLAG_VF_FUSION)) {
-        AnalyzeVf<true>(static_cast<pass::VfFusionOp *>(op), LivenessEnd, cur_live, live_peak);
+      if (auto custom = CustomWithReuse(op)) {
+        AnalyzeCustom<true>(custom, LivenessEnd, cur_live, live_peak);
         continue;
       }
       int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;
@@ -2066,8 +2074,8 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
     if (!OP_LIVE(op)) {
       continue;
     }
-    if (op->CheckFlag(OBJ_FLAG_VF_FUSION)) {
-      AnalyzeVf<false>(static_cast<pass::VfFusionOp *>(op), LivenessEnd, cur_live, live_peak);
+    if (auto custom = CustomWithReuse(op)) {
+      AnalyzeCustom<false>(custom, LivenessEnd, cur_live, live_peak);
       continue;
     }
     int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;

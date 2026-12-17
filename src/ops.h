@@ -433,7 +433,7 @@ class VectorKernel;
 #define OBJ_FLAG_EAGER (8u << 16)
 #define OBJ_FLAG_STAGE_IO (16u << 16)
 
-#define OBJ_FLAG_VF_FUSION (1u << 21)
+#define OBJ_FLAG_CUSTOM_REUSE (1u << 21)
 #define OBJ_FLAG_CAST_NOLOSS (1u << 31)
 #define OBJ_FLAG_FLEX_INPL_WS (1u << 31)
 #define OBJ_FLAG_STORE_TEMP (1u << 31)
@@ -1493,12 +1493,43 @@ class DVM_EXPORT CustomOp : public FlexOp {
     flags_ |= OBJ_FLAG_XOUT;
   }
 
+  NDObject *Input(size_t i) const { return i == 0 ? lhs_ : i == 1 ? rhs_ : xhs_->data[i - 2]; }
+  NDObject *Output(size_t i) { return i == 0 ? static_cast<NDObject *>(this) : xout_->data[i - 1]; }
+  size_t InputCount() const { return xhs_ ? 2 + xhs_->in_num : (rhs_ ? 2 : 1); }
+  size_t OutputCount() const { return xout_ ? 1 + xout_->out_num : 1; }
+
+  // One row per output, starting with the main output. Bit j permits reuse of Input(j).
+  struct ReuseEntry {
+    uint64_t input_mask{0};
+    int selected{-1};  // Assigned by liveness analysis for the current tiling.
+  };
+
+  // Register per-instance storage after setting up the inputs and outputs.
+  template <size_t N>
+  void SetReuseTable(ReuseEntry (&table)[N]) {
+    if (N < OutputCount() || (xhs_ && xhs_->in_num > 32)) {
+      return;
+    }
+    reuse_table_ = table;
+    SetFlag(OBJ_FLAG_CUSTOM_REUSE);
+  }
+  // Older Custom extensions have no table member. Check registration before reading it.
+  ReuseEntry *ReuseTable() const { return CheckFlag(OBJ_FLAG_CUSTOM_REUSE) ? reuse_table_ : nullptr; }
+  NDObject *ReuseInput(size_t i) const {
+    auto table = ReuseTable();
+    int input = table ? table[i].selected : -1;
+    return input < 0 ? nullptr : Input(input);
+  }
+
   XOut *xout_{nullptr};
 
  protected:
   NDSpaceData ndd_;
   ShapeWithRef shape_;
   uint64_t func_id_{0};
+
+ private:
+  ReuseEntry *reuse_table_{nullptr};
 };
 
 class GraphTracker {
