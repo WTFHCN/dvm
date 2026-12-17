@@ -1351,6 +1351,13 @@ class DisAssembler {
       DumpPointwiseProgram(oss, code);
       return;
     }
+    if (code->vm_type_ == Code::kVmTranspose) {
+      const auto &op = code->GetTranspose();
+      oss << prefix << ".Transpose(" << std::get<1>(op_dump_info_table.at(op.op)) << ".transposed."
+          << (op.half_destination ? "fp16" : "fp32") << " rows=" << op.rows << ", columns=" << op.columns
+          << ", broadcast=" << op.broadcast_batch << ")\n";
+      return;
+    }
 #else
     void *ffts = *reinterpret_cast<void **>(code->data_);
     oss << ", ffts_addr=" << ffts << std::endl;

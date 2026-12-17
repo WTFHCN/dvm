@@ -36,6 +36,9 @@ namespace dvm_torch {
  */
 using EmitResult = std::optional<at::Tensor>;
 
+// FP32 byte offsets in the VM must fit in a signed 32-bit integer.
+constexpr int64_t kMaxFp32Elements = INT32_MAX / sizeof(float);
+
 struct EmitCtx {
   GraphKernel *k{nullptr};
   const char *op_name{nullptr};
@@ -76,12 +79,7 @@ EmitResult EmitClamp(EmitCtx &ctx, const at::Tensor &a, const std::optional<c10:
 EmitResult EmitReduction(EmitCtx &ctx, const at::Tensor &a, at::OptionalIntArrayRef dims,
                          bool keepdim, std::optional<at::ScalarType> dtype, bool mean);
 
-/** In-place variants: the result is `self` with its storage updated. */
-EmitResult EmitBinaryInplace(EmitCtx &ctx, dvm::BinaryType op, at::Tensor &self,
-                             const at::Tensor &other, const at::Scalar &alpha = 1);
-EmitResult EmitBinaryInplaceScalar(EmitCtx &ctx, dvm::BinaryType op, at::Tensor &self,
-                                   const at::Scalar &other, const at::Scalar &alpha = 1);
-EmitResult EmitReluInplace(EmitCtx &ctx, at::Tensor &self);
+EmitResult EmitAddInplace(EmitCtx &ctx, at::Tensor &self, const at::Tensor &other, const at::Scalar &alpha);
 
 }  // namespace dvm_torch
 

@@ -28,6 +28,15 @@
 
 namespace dvm_torch {
 
+struct DispatchStats {
+  size_t softmax_casts_forward{0};
+  size_t softmax_casts_backward{0};
+  size_t nll_loss_casts{0};
+};
+
+// Accessed under the graph lock, including when a deferred native op runs.
+DispatchStats &GetDispatchStats();
+
 /**
  * @brief Convergence point for every capture path.
  *
@@ -47,8 +56,8 @@ EmitResult DispatchEq(const OpKey &key, const at::Tensor &a, const at::Tensor &b
 EmitResult DispatchEqScalar(const OpKey &key, const at::Tensor &a, const at::Scalar &b);
 EmitResult DispatchMaskedFill(const OpKey &key, const at::Tensor &self, const at::Tensor &mask,
                               const at::Scalar &value, bool inplace);
-EmitResult DispatchBinaryInplace(const OpKey &key, dvm::BinaryType op, at::Tensor &self,
-                                 const at::Tensor &other, const at::Scalar &alpha = 1);
+EmitResult DispatchAddInplace(const OpKey &key, at::Tensor &self, const at::Tensor &other,
+                              const at::Scalar &alpha);
 EmitResult DispatchUnary(const OpKey &key, dvm::UnaryType op, const at::Tensor &a);
 EmitResult DispatchNeg(const OpKey &key, const at::Tensor &a);
 EmitResult DispatchRelu(const OpKey &key, const at::Tensor &a);
@@ -58,7 +67,6 @@ EmitResult DispatchPowScalar(const OpKey &key, const at::Tensor &a, double expon
 EmitResult DispatchClamp(const OpKey &key, const at::Tensor &a,
                          const std::optional<c10::Scalar> &min,
                          const std::optional<c10::Scalar> &max);
-EmitResult DispatchReluInplace(const OpKey &key, at::Tensor &self);
 EmitResult DispatchReduction(const OpKey &key, const at::Tensor &a, at::OptionalIntArrayRef dims,
                              bool keepdim, std::optional<at::ScalarType> dtype, bool mean);
 

@@ -42,7 +42,7 @@ class DeviceAdapter {
 
   virtual bool IsDeviceTensor(const at::Tensor &t) const = 0;
   virtual int64_t DeviceIndex(const at::Tensor &t) const = 0;
-  virtual void *CurrentStream() const = 0;
+  virtual c10::Stream CurrentStream() const = 0;
   virtual at::Tensor Allocate(c10::IntArrayRef shape, const at::TensorOptions &opts) = 0;
   virtual Caps Capabilities() const = 0;
   virtual void *WsAlloc(size_t size) = 0;

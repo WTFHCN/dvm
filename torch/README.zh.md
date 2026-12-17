@@ -70,7 +70,7 @@ TORCH_DVM_FUSION="True disable_ops=relu" python example.py
 |---|---|---|
 | L1 | `include/`、`src/` | 纯 C++：`dvm::Kernel`、codegen、launch。**零 torch 依赖** |
 | L2 | `torch/csrc/fusion/` | 设备无关融合核：`SideTable`、`GraphKernel`、`GraphManager`、`OpEmitter`、`TrimPolicy` |
-| L3 | `torch/csrc/dispatch/` | aten CUDA key 覆盖、原始 kernel 捕获、全量守卫、环境变量门控 |
+| L3 | `torch/csrc/dispatch/` | ATen CUDA 和 AutocastCUDA 分发覆盖、原生类型转换优化、原始 kernel 捕获和全量守卫 |
 
 
 ## 正确性机制
@@ -78,7 +78,7 @@ TORCH_DVM_FUSION="True disable_ops=relu" python example.py
 | 机制 | 覆盖的失败模式 |
 |---|---|
 | 分派前 flush（命中/未命中注册表都 flush） | Pending 被未覆盖的算子消费 → 静默错数 |
-| `need_flush_for_input`（匹配 storage offset、numel、shape、dtype） | view 部分重叠或形状变化 |
+| 复用图输入前检查存储偏移、形状、数据类型和步长 | 同一存储上的不同视图可能读取不同元素 |
 | `need_flush_for_writable`（查所有操作数，含只读操作数） | `a.add_(b)` 中 `b` 仍 Pending |
 | host-read 算子强制 flush | `.item()` / `.cpu()` 读到 0 |
 | Python Event / Stream 同步 API 前 flush | 同步点越过尚未提交的 Pending 计算 |
@@ -88,30 +88,33 @@ TORCH_DVM_FUSION="True disable_ops=relu" python example.py
 
 ## 覆盖范围
 
-融合集合（手写 unboxed 包装器）：
+以下算子可以加入融合图。
 
 `add` `sub` `mul` `div` `maximum` `minimum` `pow(Tensor,Scalar)` `neg` `relu`
 `sqrt` `rsqrt` `abs` `exp` `log` `reciprocal` `sigmoid` `tanh` `clamp` `round` `floor`
-`ceil` `trunc` `sum` `mean` `native_dropout_backward` `tanh_backward`，以及 `add_` `sub_` `mul_` `div_` `relu_`。
+`ceil` `trunc` `sum` `mean` `native_dropout_backward` `tanh_backward` `eq` `masked_fill` `masked_fill_` `add_`。
 
-其余 aten 算子注册一条通用守卫：**先 flush 再转发到注册前捕获的原 kernel**。
+守卫会在调用原生 ATen kernel 前提交待执行的计算。高频算子直接使用 ATen 定义的函数签名，避免参数装箱。
+
+将待执行张量的数据指针传给外部 CUDA kernel 前，先调用 `torch_dvm.flush()`。
 
 ## 性能
 
-以下列出目前为止几个 TorchBench 模型训练加速情况，测试使用 PyTorch `2.14.1+cu126` 和各模型的默认批大小。每个模型在同一张 Tesla V100 PCIe 32 GB 上分别运行原生 PyTorch 和启用 DVM 融合的 PyTorch。
+在同一张 NVIDIA A100 PCIe 40 GB 上，使用 PyTorch `2.15.0+cu132` 对比原生 eager 和启用 `torch_dvm` 后的训练性能。
+测试使用 PyTorch Hugging Face 套件（`benchmarks/dynamo/huggingface.py`）的默认批大小和 `--training --performance --amp --nothing --disable-cudagraphs` 参数。
+7 个模型均通过套件的精度检查。
 
-| 模型 | 默认批大小 | 端到端加速比 | CUDA 内核加速比 |
-| --- | ---: | ---: | ---: |
-| `hf_Albert` | 8 | 1.095× | 1.096× |
-| `hf_GPT2` | 4 | 1.064× | 1.070× |
-| `hf_GPT2_large` | 4 | 1.057× | 1.058× |
-| `fastNLP_Bert` | 6 | 1.035× | 1.038× |
-| `hf_Reformer` | 8 | 1.031× | 1.032× |
-| `timm_nfnet` | 128 | 1.017× | 1.007× |
-| `timm_efficientdet` | 16 | 1.013× | 1.015× |
-| `BERT_pytorch` | 16 | 1.012× | 1.006× |
-| `hf_DistilBert` | 8 | 1.011× | 0.997× |
+| 模型 | 批大小 | 原生 eager（毫秒/步） | `torch_dvm`（毫秒/步） | 端到端加速比 |
+| --- | ---: | ---: | ---: | ---: |
+| `GoogleFnet` | 16 | 110.79 | 86.48 | 1.2811× |
+| `T5Small` | 4 | 92.39 | 76.52 | 1.2074× |
+| `T5ForConditionalGeneration` | 4 | 92.42 | 76.84 | 1.2027× |
+| `DistillGPT2` | 16 | 88.11 | 76.52 | 1.1515× |
+| `AlbertForMaskedLM` | 4 | 232.15 | 203.41 | 1.1413× |
+| `DistilBertForMaskedLM` | 128 | 75.15 | 69.42 | 1.0825× |
+| `BertForMaskedLM` | 16 | 69.64 | 66.80 | 1.0425× |
 
+每轮测量 30 次并取中位数，表中列出 3 轮结果的中位数。端到端加速比为原生 eager 与 `torch_dvm` 每步耗时之比，按未舍入的耗时计算。
 
 ## 调试
 

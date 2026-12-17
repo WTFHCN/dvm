@@ -82,14 +82,14 @@ TORCH_DVM_FUSION="True disable_ops=relu" python example.py
 |---|---|---|
 | L1 | `include/`, `src/` | Pure C++: `dvm::Kernel`, code generation, and kernel launch. **No torch dependency.** |
 | L2 | `torch/csrc/fusion/` | Device-independent fusion core: `SideTable`, `GraphKernel`, `GraphManager`, `OpEmitter`, `TrimPolicy` |
-| L3 | `torch/csrc/dispatch/` | ATen CUDA dispatch key overrides, original kernel capture, coverage guards, and environment-variable gating |
+| L3 | `torch/csrc/dispatch/` | ATen CUDA and AutocastCUDA overrides, native cast optimizations, original kernel capture, and coverage guards |
 
 ## Correctness Mechanisms
 
 | Mechanism | Failure mode addressed |
 |---|---|
 | Flush before native dispatch, including operators outside the fusion registry | Uncovered operators consume uncomputed Pending tensors and silently produce incorrect results |
-| `need_flush_for_input` checks storage offset, numel, shape, and dtype | Partially overlapping views or changes in shape |
+| Check storage offset, shape, dtype and strides before reusing a graph input | Views of the same storage can read different elements |
 | `need_flush_for_writable` checks every operand, including read-only operands | `b` is still Pending in `a.add_(b)` |
 | Mandatory flush before host-read operators | `.item()` / `.cpu()` reads zeros from uncomputed storage |
 | Flush before Python Event / Stream synchronization APIs | Synchronization points precede Pending work that has not yet been submitted |
@@ -99,32 +99,36 @@ TORCH_DVM_FUSION="True disable_ops=relu" python example.py
 
 ## Operator Coverage
 
-Fusible operators with handwritten unboxed wrappers:
+The following operators can join a fusion graph.
 
 `add` `sub` `mul` `div` `maximum` `minimum` `pow(Tensor,Scalar)` `neg` `relu`
 `sqrt` `rsqrt` `abs` `exp` `log` `reciprocal` `sigmoid` `tanh` `clamp` `round` `floor`
-`ceil` `trunc` `sum` `mean` `native_dropout_backward` `tanh_backward`, plus `add_` `sub_` `mul_` `div_` `relu_`.
+`ceil` `trunc` `sum` `mean` `native_dropout_backward` `tanh_backward` `eq` `masked_fill` `masked_fill_` `add_`.
 
-Other ATen operators use a generic guard: **flush first, then forward to the original
-kernel captured before registration**.
+Guards flush pending work before calling the original ATen kernel. Frequent operations
+use their ATen signatures directly to avoid boxing arguments.
+
+Call `torch_dvm.flush()` before passing a pending tensor's data pointer to an external CUDA kernel.
 
 ## Performance
 
-The table shows the training speedups we have measured so far for selected TorchBench models
-using PyTorch `2.14.1+cu126` at each model's default batch size.
-For each model, native PyTorch and PyTorch with DVM fusion ran on the same Tesla V100 PCIe 32 GB GPU.
+We compared native eager training with `torch_dvm` on the same NVIDIA A100 PCIe 40 GB GPU
+using PyTorch `2.15.0+cu132`. The PyTorch Hugging Face suite (`benchmarks/dynamo/huggingface.py`)
+used its default batch sizes with `--training --performance --amp --nothing --disable-cudagraphs`.
+All seven models passed its accuracy check.
 
-| Model | Default batch size | End-to-end speedup | CUDA kernel speedup |
-| --- | ---: | ---: | ---: |
-| `hf_Albert` | 8 | 1.095× | 1.096× |
-| `hf_GPT2` | 4 | 1.064× | 1.070× |
-| `hf_GPT2_large` | 4 | 1.057× | 1.058× |
-| `fastNLP_Bert` | 6 | 1.035× | 1.038× |
-| `hf_Reformer` | 8 | 1.031× | 1.032× |
-| `timm_nfnet` | 128 | 1.017× | 1.007× |
-| `timm_efficientdet` | 16 | 1.013× | 1.015× |
-| `BERT_pytorch` | 16 | 1.012× | 1.006× |
-| `hf_DistilBert` | 8 | 1.011× | 0.997× |
+| Model | Batch size | Native eager (ms/step) | `torch_dvm` (ms/step) | End-to-end speedup |
+| --- | ---: | ---: | ---: | ---: |
+| `GoogleFnet` | 16 | 110.79 | 86.48 | 1.2811× |
+| `T5Small` | 4 | 92.39 | 76.52 | 1.2074× |
+| `T5ForConditionalGeneration` | 4 | 92.42 | 76.84 | 1.2027× |
+| `DistillGPT2` | 16 | 88.11 | 76.52 | 1.1515× |
+| `AlbertForMaskedLM` | 4 | 232.15 | 203.41 | 1.1413× |
+| `DistilBertForMaskedLM` | 128 | 75.15 | 69.42 | 1.0825× |
+| `BertForMaskedLM` | 16 | 69.64 | 66.80 | 1.0425× |
+
+Each round reports the median of 30 measurements. The table shows the median across three rounds.
+Speedup is the ratio of the unrounded native eager and `torch_dvm` step times.
 
 ## Debugging
 

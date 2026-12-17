@@ -290,7 +290,10 @@ static int CodeLaunchNone(const System &self, const Code *code, void *extern_ws,
 int System::CodeLaunchGPU(const System &self, const Code *code, void *extern_ws, void *stream) {
   ASSERT(code != nullptr && code->data_ != nullptr && code->data_size_ > 0 && code->block_dim_ > 0);
   if (code->vm_type_ == Code::kVmPointwise) {
-    return gpu::LaunchPointwise(code->GetPointwise(), code->block_dim_, code->threads_,code->lanes_, stream);
+    return gpu::LaunchPointwise(code->GetPointwise(), code->block_dim_, code->threads_, code->lanes_, stream);
+  }
+  if (code->vm_type_ == Code::kVmTranspose) {
+    return gpu::LaunchTranspose(code->GetTranspose(), code->block_dim_, code->threads_, stream);
   }
   if (!Code::IsVector(code->target_)) {
     DvmException("GPU backend only supports vector kernels");

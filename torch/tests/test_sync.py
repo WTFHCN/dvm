@@ -15,9 +15,12 @@
 
 import functools
 import inspect
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
 
 import torch_dvm
 from conftest import CUDA, assert_same, fused
@@ -28,6 +31,57 @@ def _classes(api):
     if api == "cuda":
         return torch.cuda.Stream, torch.cuda.Event
     return torch.Stream, torch.Event
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='twocard', essential_mark='essential')
+@pytest.mark.skipif(torch.cuda.device_count() < 2, reason="needs two CUDA devices")
+def test_graph_uses_producing_device_across_default_streams():
+    with torch.cuda.device(0):
+        local = torch.ones(32, device="cuda")
+        remote = torch.ones(2, 8, 512, 512, device="cuda:1")
+        rhs = torch.ones(1, 512, 512, 8, device="cuda:1").movedim(-1, 1)
+        with fused():
+            remote.add_(rhs)
+            torch_dvm.flush()
+            assert not torch_dvm.stats()["graph_sizes"]
+            with torch.cuda.device(1):
+                remote.add_(rhs)
+            out = local * 2
+            assert torch.cuda.current_device() == 0
+            assert torch_dvm.stats()["flushes"] == 1
+            with torch.cuda.device(1):
+                torch_dvm.flush()
+                assert torch.cuda.current_device() == 1
+        assert_same(remote, torch.full_like(remote, 3))
+        assert_same(out, torch.full_like(out, 2))
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@CUDA
+def test_pending_cast_stays_visible_until_copy_is_submitted():
+    started, finished = Event(), Event()
+
+    def read():
+        started.set()
+        result = wide.clone()
+        finished.set()
+        return result
+
+    class ObserveCopy(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func == torch.ops.aten.copy_.default:
+                self.reader = pool.submit(read)
+                assert started.wait(5)
+                # The reader must wait for submission, even though the cast has left the queue.
+                assert not finished.wait(0.1)
+            return func(*args, **(kwargs or {}))
+
+    source = torch.ones(2048, 1024, device="cuda", dtype=torch.float16)
+    with ThreadPoolExecutor(1) as pool, fused():
+        wide = source.float()
+        with ObserveCopy() as mode:
+            torch_dvm.flush()
+        assert_same(mode.reader.result(timeout=5), wide)
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')

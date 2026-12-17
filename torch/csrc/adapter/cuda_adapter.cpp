@@ -31,9 +31,7 @@ class CudaAdapter final : public DeviceAdapter {
 
   int64_t DeviceIndex(const at::Tensor &t) const override { return t.get_device(); }
 
-  void *CurrentStream() const override {
-    return static_cast<void *>(c10::cuda::getCurrentCUDAStream().stream());
-  }
+  c10::Stream CurrentStream() const override { return c10::cuda::getCurrentCUDAStream(); }
 
   at::Tensor Allocate(c10::IntArrayRef shape, const at::TensorOptions &opts) override {
     // A real tensor: metadata and data_ptr are valid, only the contents are

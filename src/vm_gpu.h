@@ -17,11 +17,13 @@
 #ifndef _DVM_VM_GPU_H_
 #define _DVM_VM_GPU_H_
 
+#include <cstddef>
 #include <cstdint>
 
 namespace dvm::gpu {
 #define GPU_VM_ACCESS_OPS(X) \
   X(F_LOAD, V_LOAD) \
+  X(F_LOAD_VIEW_X, V_LOAD_VIEW_X) \
   X(F_STORE, V_STORE) \
   X(F_STORE_ATOMIC, V_STORE_ATOMIC) \
   X(F_LOAD_DUMMY, V_LOAD_DUMMY)
@@ -148,6 +150,47 @@ constexpr uint64_t kGpuXbufReserved = 32;
 constexpr uint32_t kPointwiseDefaultLanes = 4;
 constexpr uint32_t kPointwiseDefaultThreads = 128;
 struct vPwProgram;
+struct vTransposeProgram;
+
+// A compact [batch, columns, rows] view read as [batch, rows, columns].
+// Both batch and columns can span several axes. A single matrix may be broadcast.
+struct TransposeLayout {
+  static constexpr uint32_t kRows = 16, kColumns = 128, kLanes = 4, kThreads = 128;
+  uint32_t rows, columns, elements;
+  bool broadcast;
+
+  bool Match(size_t rank, const int64_t *shape, const int64_t *stride, const int64_t *output) {
+    if (rank < 2 || shape[rank - 1] <= 1) return false;
+    const int64_t height = stride[rank - 1];
+    if (height < 2 || height > kRows) return false;
+    int64_t count = 1;
+    for (size_t i = 0; i < rank; ++i) {
+      if (output[i] <= 0 || output[i] > INT32_MAX / count) return false;
+      if (shape[i] != output[i] && !(i == 0 && shape[i] == 1)) return false;
+      count *= output[i];
+    }
+
+    // Fold the contiguous column axes up to the unit-stride row axis.
+    size_t axis = rank - 1;
+    int64_t width = 1;
+    while (axis > 0 && (shape[axis] == 1 || stride[axis] == height * width)) {
+      width *= shape[axis--];
+    }
+    if (shape[axis] != height || stride[axis] != 1 || width % kColumns) return false;
+
+    int64_t span = height * width;
+    for (size_t i = axis; i-- > 0;) {
+      if (shape[i] != 1 && stride[i] != span) return false;
+      span *= shape[i];
+    }
+    broadcast = shape[0] != output[0];
+    if (broadcast && span != height * width) return false;
+    rows = static_cast<uint32_t>(height);
+    columns = static_cast<uint32_t>(width);
+    elements = static_cast<uint32_t>(count);
+    return true;
+  }
+};
 
 struct SysConfig {
   uint64_t core_num;
@@ -158,6 +201,7 @@ struct SysConfig {
 int InitVM(int dev_id, SysConfig &conf);
 uint64_t SelectBlockThread(uint64_t op_num, uint64_t tile_num, uint64_t tile_size, uint32_t shared_bytes);
 uint32_t SelectPwThreadLanes(uint64_t elements, uint32_t insn_num, uint32_t mem_ops, uint32_t max_lane);
+int LaunchTranspose(const vTransposeProgram &program, uint32_t block_dim, uint32_t threads, void *stream);
 int LaunchPointwise(const vPwProgram &program, uint32_t block_dim, uint32_t threads, uint32_t lanes, void *stream);
 int LaunchVM(const VmParam &param, uint32_t block_dim, uint32_t threads, uint32_t shared_bytes, void *stream);
 }  // namespace dvm::gpu

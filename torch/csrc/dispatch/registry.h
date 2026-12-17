@@ -25,17 +25,20 @@
 
 namespace dvm_torch {
 
-/** Op identity: name plus overload, exactly as the dispatcher keys them. */
+/** Each dispatch key has its own original kernel for an operator overload. */
 struct OpKey {
   std::string name;
   std::string overload;
+  c10::DispatchKey dispatch{c10::DispatchKey::CUDA};
 
   bool operator==(const OpKey &other) const {
-    return name == other.name && overload == other.overload;
+    return name == other.name && overload == other.overload && dispatch == other.dispatch;
   }
 };
 
-std::string ToString(const OpKey &k);
+struct OpKeyHash {
+  size_t operator()(const OpKey &key) const;
+};
 
 /** Every override installed so far, so they can all be removed again. */
 struct Registry {

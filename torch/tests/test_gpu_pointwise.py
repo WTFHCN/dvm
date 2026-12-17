@@ -118,6 +118,37 @@ def check_partial_overlap():
     assert len(kernels) > 1 or "dvm_vm_gpu_packed_code" not in kernels[0]
 
 
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@CUDA
+@pytest.mark.parametrize("offset,width", [(0, 65), (1, 64), (2, 66), (3, 67)])
+def test_pointwise_view_boundaries(offset, width):
+    shape = (3, 5, width)
+    n = math.prod(shape)
+    x = torch.randn(n + offset, device="cuda")[offset:].view(shape)
+    row = torch.randn(3, 5, 1, device="cuda")
+    col = torch.randn(width + 1, device="cuda")[1:]
+    storage = torch.randn(n + offset + 4, device="cuda")
+    expected = storage.clone()
+    expected[offset : offset + n].view(shape).add_((x - row) * col)
+    target = storage[offset : offset + n].view(shape)
+    _, kernels = profile(lambda: target.add_((x - row) * col), x)
+    assert torch.equal(storage, expected)
+    if os.getenv("DVM_GPU_POINTWISE") != "0":
+        assert len(kernels) == 1 and "dvm_vm_gpu_packed_code" in kernels[0]
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@CUDA
+def test_transposed_add_regular_vm():
+    # The innermost axis stays contiguous, so the tiled transpose program cannot match.
+    rhs = torch.randn(8, 4, 256, 512, device="cuda").transpose(0, 1)
+    target = torch.randn(rhs.shape, device="cuda")
+    expected = target + rhs
+    actual, kernels = profile(lambda: target.add_(rhs), target[0, 0, 0])
+    assert torch.equal(actual, expected)
+    assert len(kernels) == 1 and "dvm::gpu::dvm_vm_gpu(" in kernels[0]
+
+
 def check_gelu_training(packed):
     x = torch.randn(3, 5, 128, device="cuda", requires_grad=True)
     g = torch.randn_like(x)
@@ -135,7 +166,9 @@ def check_gelu_training(packed):
     actual, kernels = profile(run, x)
     assert torch_dvm.stats()["graph_sizes"] == {8: 1, 11: 1}
     assert len(kernels) == 2 and all("dvm_vm_gpu" in k for k in kernels)
-    assert sum("dvm_vm_gpu_packed_code" in k for k in kernels) == (2 if packed else 0)
+    # Backward has five live values, exceeding the packed VM's four registers.
+    assert ("dvm_vm_gpu_packed_code" in kernels[0]) == packed
+    assert "dvm::gpu::dvm_vm_gpu(" in kernels[1]
     for got, want in zip(actual, expected):
         assert torch.equal(got.view(torch.int32), want.view(torch.int32))
 
@@ -155,10 +188,34 @@ def check_scalar_fma(packed):
         assert torch.equal(got.view(torch.int32), want.view(torch.int32))
 
 
+def check_transposed_add():
+    for dtype, batch, spatial in ((torch.float32, 2, (512, 512)), (torch.float16, 1, (512, 512)),
+                                   (torch.float32, 1, (262144,))):
+        target = torch.randn(2, 8, *spatial, dtype=dtype, device="cuda")
+        source = torch.randn(batch, *spatial, 8, device="cuda")
+        rhs = source.movedim(-1, 1)
+        same_shape_dense = source.view(rhs.shape)
+        expected = target.clone().add_(rhs)
+        with torch.no_grad():
+            version = target._version
+            actual, kernels = profile(lambda: target.add_(rhs), target.flatten()[:32])
+        assert actual is target and target._version == version + 1
+        assert torch.equal(actual, expected)
+        assert len(kernels) == 1 and "dvm_vm_gpu_transposed_binary" in kernels[0], kernels
+        source.data.neg_()
+        expected.add_(rhs)
+        with fused():
+            target.add_(rhs)
+            dense_read = same_shape_dense * 2
+        assert torch.equal(target, expected)
+        assert torch.equal(dense_read, same_shape_dense * 2)
+
+
 def run_cases(setting):
     torch_dvm.disable()
     with torch.cuda.stream(torch.cuda.Stream()):
         check_scalar_fma(setting != "0")
+        check_transposed_add()
         if setting == "1":
             return
         check_gelu_training(setting != "0")
@@ -166,10 +223,9 @@ def run_cases(setting):
             check_case("full", False)
             return
         for case in ("full", "packed_tail", "column_store", "final_only", "five_outputs", "inplace", "scalar_store",
-                     "fanout"):
+                     "odd_width", "short_tail", "ragged_outputs", "middle_broadcast", "offset"):
             check_case(case, True)
-        for case in ("odd_width", "short_tail", "offset", "ragged_outputs", "register_pressure", "long_chain",
-                     "middle_broadcast", "half"):
+        for case in ("fanout", "register_pressure", "long_chain", "half"):
             check_case(case, False)
         check_partial_overlap()
 
@@ -177,7 +233,7 @@ def run_cases(setting):
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @CUDA
 @pytest.mark.parametrize("setting", [
-    pytest.param(None, id="default", marks=pytest.mark.skip(reason="GELU backward falls back to the generic GPU VM")),
+    pytest.param(None, id="default"),
     pytest.param("0", id="off"),
     pytest.param("1", id="on"),
 ])

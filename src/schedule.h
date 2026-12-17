@@ -84,6 +84,17 @@ class FractalSchGen : public SchGenHelper {
  public:
   FractalSchGen(VectorKernel *kernel);
   int64_t CodeGen() override;
+
+  static constexpr int64_t min_dim_limit = 6;
+  static bool PreCheck(NDObject *load) {
+#ifdef DVM_ARCH_GPU
+    return false;
+#else
+    auto acc = static_cast<NDAccess *>(load);
+    return acc->stride_ != nullptr && static_cast<uint64_t>((*acc->stride_)[0]) != ITEM_SIZE[acc->type_id_] &&
+           acc->nd_[0] >= min_dim_limit;
+#endif
+  }
 };
 
 class ConcatSchGen : public SchGenHelper {

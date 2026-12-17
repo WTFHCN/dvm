@@ -171,7 +171,8 @@ def test_slice_dim_x_stride(stride_elem):
     assert (t.run_check())
 
 
-@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@arg_mark(plat_marks=['platform_ascend910b', 'platform_gpu'],
+          level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("shape, dim0, dim1", [
     ([8, 30, 512], 0, 1),
     ([8, 6, 20, 64], 1, 2),
@@ -477,7 +478,8 @@ def test_view_store_atomic_sum(in_shape, dims, out_shape, tile_depth, out_stride
     assert (t.run_check())
 
 
-@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@arg_mark(plat_marks=['platform_ascend910b', 'platform_gpu'],
+          level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("dtype", [np.float16, np.float32])
 def test_view_load_x_mixed_gather_workspace(dtype):
     rows, width = 65, 17

@@ -51,6 +51,25 @@ def test_views_read_pending_base_with_correct_offset_and_stride():
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("view", [
+    pytest.param(lambda x: x.as_strided((2, 3), (6, 2), 1), id="as-strided"),
+    pytest.param(lambda x: x.view(-1), id="view"),
+    pytest.param(torch.t, id="t"),
+    pytest.param(lambda x: x.transpose(0, 1), id="transpose"),
+    pytest.param(lambda x: x.view(torch.int32), id="view-dtype"),
+])
+def test_native_view_flushes_producer_and_preserves_alias(view):
+    x = torch.arange(24, device="cuda", dtype=torch.float32).reshape(4, 6)
+    expected = view(x * 2)
+    with fused():
+        base = x * 2
+        actual = view(base)
+        assert torch_dvm.stats()["graph_sizes"] == {1: 1}
+    assert actual.untyped_storage().data_ptr() == base.untyped_storage().data_ptr()
+    torch.testing.assert_close(actual, expected, check_stride=True)
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_view_write_and_resize_after_pending():
     x = torch.arange(32, device="cuda", dtype=torch.float32)
 

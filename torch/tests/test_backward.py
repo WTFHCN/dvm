@@ -45,6 +45,163 @@ def test_softmax_backward_with_pending_gradient(shape, dim, dtype):
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("keep_fp32", [False, True])
+def test_softmax_cast_elision_preserves_autograd(keep_fp32):
+    scores = torch.randn(64, 64, 1024, device="cuda", dtype=torch.float16)
+    scores[0, 0] = -torch.inf
+    scores[0, 1, 0] = torch.inf
+    scores.requires_grad_()
+    upstream = torch.randn_like(scores, dtype=torch.float32)
+
+    def run():
+        if keep_fp32:
+            wide = scores.float()
+            wide.retain_grad()
+            probabilities = F.softmax(wide, dim=2)
+        else:
+            probabilities = F.softmax(scores.float(), dim=2)
+        dx, = torch.autograd.grad(probabilities, scores, upstream)
+        if keep_fp32:
+            return probabilities, dx, wide, wide.grad
+        return probabilities, dx
+
+    casts = check_fusion(run)["native_cast"]
+    assert casts["softmax_forward"] == casts["softmax_backward"] == int(not keep_fp32)
+    torch_dvm.reset_stats()
+    assert torch_dvm.stats()["native_cast"] == {"softmax_forward": 0, "softmax_backward": 0, "nll_loss": 0}
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_pending_softmax_cast_alias_and_mutation():
+    original = torch.randn(8192, 512, device="cuda", dtype=torch.float16)
+
+    def run():
+        source = original.clone()
+        wide = source.float()
+        result = wide.softmax(-1)
+        alias = wide.detach()
+        del wide
+        source.zero_()
+        return result, alias, alias._version, result._version
+
+    assert check_fusion(run)["native_cast"]["softmax_forward"] == 0
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_softmax_cast_snapshots_storage_and_supports_double_backward():
+    x = torch.randn(4096, 1024, device="cuda", dtype=torch.float16)
+    g = torch.randn_like(x, dtype=torch.float32)
+    v = torch.randn_like(x)
+
+    def run():
+        source = x.clone().requires_grad_()
+        wide = source.float()
+        source.data = v
+        y = wide.softmax(-1)
+        del wide
+        dx, = torch.autograd.grad(y, source, g, create_graph=True)
+        return y, dx, torch.autograd.grad(dx, source, v)[0]
+
+    assert check_fusion(run, enable_ops="softmax")["native_cast"]["softmax_forward"] == 1
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_softmax_cast_with_deterministic_output_allocation():
+    x = torch.randn(4096, 1024, device="cuda", dtype=torch.float16, requires_grad=True)
+    g = torch.randn_like(x, dtype=torch.float32)
+    mode = torch.get_deterministic_debug_mode()
+    fill = torch.utils.deterministic.fill_uninitialized_memory
+
+    def run():
+        y = x.float().softmax(-1)
+        return y, torch.autograd.grad(y, x, g)[0]
+
+    try:
+        torch.use_deterministic_algorithms(True)
+        torch.utils.deterministic.fill_uninitialized_memory = True
+        casts = check_fusion(run)["native_cast"]
+        assert casts["softmax_forward"] == casts["softmax_backward"] == 1
+    finally:
+        torch.set_deterministic_debug_mode(mode)
+        torch.utils.deterministic.fill_uninitialized_memory = fill
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("shape,dim,disabled", [
+    ((4096, 1024), 0, ""), ((2048, 2049), -1, ""),
+    ((128, 128), -1, ""), ((4096, 1024), -1, "softmax"),
+])
+def test_softmax_cast_fallbacks(shape, dim, disabled):
+    x = torch.randn(shape, device="cuda", dtype=torch.float16, requires_grad=True)
+    upstream = torch.randn_like(x, dtype=torch.float32)
+
+    def run():
+        y = torch.softmax(x.float(), dim)
+        return y, torch.autograd.grad(y, x, upstream)[0]
+
+    casts = check_fusion(run, disable_ops=disabled)["native_cast"]
+    assert casts["softmax_forward"] == casts["softmax_backward"] == 0
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("ignore,all_ignored,hits", [
+    (-100, False, 1), (3, False, 1), (-100, True, 1), (4096, False, 0),
+])
+def test_amp_nll_loss_cast_elision(ignore, all_ignored, hits):
+    scores = torch.randn(4096, 4096, device="cuda", dtype=torch.float16, requires_grad=True)
+    target = torch.randint(4096, (4096,), device="cuda")
+    target[::1 if all_ignored else 7] = ignore
+
+    def run():
+        with torch.autocast("cuda"):
+            loss = F.nll_loss(scores, target, ignore_index=ignore)
+        grad, = torch.autograd.grad(loss, scores, torch.full_like(loss, 0.27316284))
+        return loss, grad
+
+    assert check_fusion(run, enable_ops="nll_loss")["native_cast"]["nll_loss"] == hits
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("modify_target", [True, False])
+def test_amp_nll_loss_saved_versions(modify_target):
+    scores = torch.randn(4096, 4096, device="cuda", dtype=torch.float16, requires_grad=True)
+    target = torch.ones(4096, dtype=torch.long, device="cuda")
+    with fused():
+        with torch.autocast("cuda"):
+            loss = F.nll_loss(scores, target)
+        assert torch_dvm.stats()["native_cast"]["nll_loss"] == 1
+        if modify_target:
+            target.add_(1)
+            with pytest.raises(RuntimeError, match="modified by an inplace operation"):
+                loss.backward()
+        else:
+            with torch.no_grad():
+                scores.add_(1)
+            loss.backward()
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_native_cast_controls():
+    scores = torch.zeros(16384, 1024, device="cuda", dtype=torch.float16)
+    target = torch.zeros(16384, device="cuda", dtype=torch.long)
+    for options, expected in [
+        ({"disable_ops": "nll_loss"}, (1, 0)), ({"disable_ops": "softmax"}, (0, 1)),
+        ({"disable_ops": "_to_copy"}, (0, 0)), ({"guards": False}, (0, 0)), ({}, (1, 1)),
+    ]:
+        with fused(**options):
+            probabilities = scores[:4096].float().softmax(-1)
+            with torch.autocast("cuda"):
+                F.nll_loss(scores, target)
+        stats = torch_dvm.stats()
+        assert not stats["graph_sizes"]
+        casts = stats["native_cast"]
+        assert (casts["softmax_forward"], casts["nll_loss"]) == expected, options
+        assert probabilities[0, 0].item() == 1 / 1024
+    torch_dvm.reset_stats()
+    assert torch_dvm.stats()["native_cast"]["nll_loss"] == 0
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("fuse_forward", [False, True])
 def test_attention_forward_and_backward(fuse_forward):
     """Check query, key and value gradients with dropout and transposed heads."""

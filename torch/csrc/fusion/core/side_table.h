@@ -17,6 +17,7 @@
 #ifndef _DVM_TORCH_FUSION_CORE_SIDE_TABLE_H_
 #define _DVM_TORCH_FUSION_CORE_SIDE_TABLE_H_
 
+#include <ATen/core/DimVector.h>
 #include <ATen/core/Tensor.h>
 #include <c10/core/Storage.h>
 #include <c10/util/intrusive_ptr.h>
@@ -26,7 +27,6 @@
 #include <optional>
 #include <shared_mutex>
 #include <unordered_map>
-#include <vector>
 
 #include "fusion/core/tensor_meta.h"
 
@@ -44,7 +44,8 @@ struct TensorEntry {
   bool needs_store{false};       ///< Graph produced this value; flush must write it.
   bool has_memory_load{false};  ///< This graph contains a Load from the storage.
   int64_t offset{0};
-  std::vector<int64_t> shape;
+  at::DimVector shape;
+  const dvm::IntArrayRef *strides{nullptr};  ///< Owned by GraphKernel. Null denotes a contiguous tensor.
   at::ScalarType dtype{at::ScalarType::Undefined};
   void *addr{nullptr};
 
@@ -59,7 +60,7 @@ class SideTable {
  public:
   static c10::StorageImpl *StorageOf(const at::Tensor &t);
 
-  /** Match the recorded storage, offset, element count, dtype and shape. */
+  /** Match the recorded storage, offset, dtype, shape and layout. */
   const TensorEntry *FindExact(const at::Tensor &t) const;
   /** Storage-only membership: used for write-alias detection. */
   bool ContainsStorage(const at::Tensor &t) const;

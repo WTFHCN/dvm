@@ -17,14 +17,45 @@
 
 #include <ATen/core/boxing/KernelFunction.h>
 #include <ATen/core/dispatch/Dispatcher.h>
+#include <ATen/core/LegacyTypeDispatch.h>
+#include <ATen/ops/_adaptive_avg_pool2d_backward_ops.h>
+#include <ATen/ops/_convolution_ops.h>
+#include <ATen/ops/_local_scalar_dense_ops.h>
+#include <ATen/ops/_softmax.h>
+#include <ATen/ops/_softmax_backward_data.h>
+#include <ATen/ops/add_ops.h>
+#include <ATen/ops/addmm_ops.h>
+#include <ATen/ops/arange.h>
+#include <ATen/ops/as_strided_ops.h>
+#include <ATen/ops/convolution_backward_ops.h>
+#include <ATen/ops/convolution_ops.h>
+#include <ATen/ops/cudnn_batch_norm_backward_ops.h>
+#include <ATen/ops/cudnn_batch_norm_ops.h>
+#include <ATen/ops/cudnn_convolution_ops.h>
+#include <ATen/ops/div_ops.h>
+#include <ATen/ops/empty_like_ops.h>
+#include <ATen/ops/index.h>
+#include <ATen/ops/max_pool2d_with_indices_backward_ops.h>
+#include <ATen/ops/max_pool2d_with_indices_ops.h>
+#include <ATen/ops/mm_ops.h>
+#include <ATen/ops/mul_ops.h>
+#include <ATen/ops/relu_ops.h>
 #include <ATen/ops/result_type.h>
-#include <c10/util/Exception.h>
+#include <ATen/ops/sub_ops.h>
+#include <ATen/ops/t_ops.h>
+#include <ATen/ops/threshold_backward_ops.h>
+#include <ATen/ops/transpose_ops.h>
+#include <ATen/ops/view_ops.h>
+#include <ATen/ops/where.h>
+#include <c10/core/StreamGuard.h>
+#include <c10/cuda/CUDAFunctions.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include <vector>
+#include <utility>
 
 #include "adapter/adapter.h"
 #include "dispatch/registry.h"
@@ -65,20 +96,21 @@ class NativeKernelScope {
 struct Slot {
   std::optional<c10::OperatorHandle> handle;
   c10::KernelFunction original;
-  bool captured{false};
 
-  bool Callable() const { return captured && original.isValid(); }
+  template <typename Ret, typename... Args>
+  Ret Call(c10::DispatchKeySet keys, Args &&...args) const {
+    NativeKernelScope native_scope;
+    return original.call<Ret, Args...>(*handle, keys, std::forward<Args>(args)...);
+  }
 };
 
-std::unordered_map<std::string, Slot> &Slots() {
-  static auto *slots = new std::unordered_map<std::string, Slot>();
+std::unordered_map<OpKey, Slot, OpKeyHash> &Slots() {
+  static auto *slots = new std::unordered_map<OpKey, Slot, OpKeyHash>();
   return *slots;
 }
 
-Slot &SlotFor(const OpKey &key) { return Slots()[ToString(key)]; }
-
 /**
- * Capture the CUDA kernel for `key`. Must run before the override is installed;
+ * Capture the original kernel for `key`. Must run before the override is installed;
  * afterwards this returns our own wrapper and calling it recurses forever.
  */
 bool CaptureInto(const OpKey &key, Slot *out) {
@@ -87,30 +119,19 @@ bool CaptureInto(const OpKey &key, Slot *out) {
     return false;
   }
   out->handle = *found;
-  out->original = found->lookup(BackendKeySet());
-  out->captured = out->original.isValid();
-  return out->captured;
+  out->original = found->lookup(c10::DispatchKeySet(key.dispatch));
+  return out->original.isValid();
 }
 
 /**
  * Call the captured original unboxed. `KernelFunction::call` skips the c10::Stack
- * round trip.
+ * round trip. `Ret` may be `at::Tensor &`: typed calls express reference
+ * returns directly, which the in-place wrappers rely on (the boxed stack API
+ * binds by value instead).
  */
 template <typename Ret, typename... Args>
 Ret CallOriginal(const OpKey &key, Args &&...args) {
-  Slot &slot = SlotFor(key);
-  NativeKernelScope native_scope;
-  return slot.original.call<Ret, Args...>(*slot.handle, BackendKeySet(), std::forward<Args>(args)...);
-}
-
-/**
- * In-place kernels return a reference, which the unboxed call cannot express:
- * boxing binds by value. Push the handle instead and take the value back out.
- */
-void CallOriginalBoxed(const OpKey &key, c10::Stack *stack) {
-  Slot &slot = SlotFor(key);
-  NativeKernelScope native_scope;
-  slot.original.callBoxed(*slot.handle, BackendKeySet(), stack);
+  return Slots().at(key).Call<Ret>(c10::DispatchKeySet(key.dispatch), std::forward<Args>(args)...);
 }
 
 bool FusionActive() {
@@ -120,6 +141,20 @@ bool FusionActive() {
   const Flags &f = GetFlags();
   return f.enabled && f.mode != FusionMode::kOff;
 }
+
+// Minimum sizes at which the saved memory traffic amortizes dispatch or indexing.
+constexpr int64_t kMinCastAddElements = 1 << 21;
+constexpr int64_t kMinTransposedAddElements = 1 << 22;
+constexpr int64_t kMinSoftmaxCastElements = 1 << 22;
+constexpr int64_t kMinNllElements = 1 << 24;
+constexpr int64_t kMinNllClasses = 1024;
+
+const OpKey kSoftmax{"aten::softmax", "int"};
+const OpKey kNllLoss{"aten::nll_loss", "", c10::DispatchKey::AutocastCUDA};
+const OpKey kSoftmaxForward{"aten::_softmax", ""};
+const OpKey kAddInplace{"aten::add_", "Tensor"};
+const OpKey kToCopy{"aten::_to_copy", ""};
+const OpKey kSoftmaxBackward{"aten::_softmax_backward_data", ""};
 
 // Two scalar tensors can promote even when only one is on CUDA.
 bool ScalarPromotesAddSub(dvm::BinaryType op, const at::Tensor &device, const at::Tensor &scalar) {
@@ -136,6 +171,10 @@ bool Prepare(const OpKey &key, at::TensorList inputs, GraphKernel **out, size_t 
   if (in_native_kernel || !OpEnabled(key)) {
     return false;
   }
+  const auto stream = GetAdapter().CurrentStream();
+  for (const auto &input : inputs) {
+    if (input.device() != stream.device()) return false;
+  }
   GraphManager &gm = GraphManager::Instance();
   if (GetAdapter().CapturingNow()) {
     // Launching here would record the DVM kernel into the CUDA graph and replay
@@ -150,11 +189,11 @@ bool Prepare(const OpKey &key, at::TensorList inputs, GraphKernel **out, size_t 
   if (gm.NeedFlushForInputs(inputs, writable_prefix, reuse_produced_writes)) {
     gm.Flush(FlushReason::kWriteAlias);
   }
-  GraphKernel *k = gm.Get();
+  GraphKernel *k = gm.Get(stream);
   // Bound graph growth by op count and the runtime's dependency-mask capacity.
   if (k->PendingCount() >= kMaxGraphOps || k->ShouldTrim()) {
     gm.Flush(FlushReason::kGraphTooLarge);
-    k = gm.Get();
+    k = gm.Get(stream);
   }
   *out = k;
   return true;
@@ -172,28 +211,76 @@ bool NameMatches(const std::unordered_set<std::string> &set, const std::string &
   return sep != std::string::npos && set.count(qualified.substr(sep + 2)) != 0;
 }
 
-/**
- * Full-coverage guard.
- *
- * Any non-fusible op must materialise the graph before it runs, otherwise it
- * reads uncomputed memory.
- */
-void GenericGuard(const c10::OperatorHandle &op, c10::Stack *stack) {
-  const auto &name = op.schema().operator_name();
-  std::string key = name.overload_name.empty() ? name.name : name.name + "." + name.overload_name;
-  auto &slots = Slots();
-  auto it = slots.find(key);
-  TORCH_CHECK(it != slots.end() && it->second.Callable(), "torch_dvm: no captured kernel for ", key);
-  // Unconditional flush. A collective whose boundary depended on local graph
-  // state would desynchronise the ranks, so this must not test "has pending".
-  if (FusionActive()) {
-    GraphManager::Instance().Flush(FlushReason::kNonFusibleOp);
+bool CanDeferForAdd(const at::Tensor &input) {
+  return input.numel() >= kMinCastAddElements && input.numel() <= kMaxFp32Elements && GetFlags().guards &&
+         input.layout() == at::kStrided && Eligible(input) && !input.is_neg() &&
+         OpEnabled(kToCopy) && OpEnabled(kAddInplace) && input.get_device() == c10::cuda::current_device() &&
+         !GetAdapter().CapturingNow();
+}
+
+at::Tensor AllocateCast(const at::Tensor &like, at::ScalarType dtype, std::optional<at::MemoryFormat> format) {
+  // Deterministic empty_like may dispatch a fill while the producer is still being extended.
+  GraphManager::NoFlushScope allocating;
+  NativeKernelScope native;
+  return at::empty_like(like, like.options().dtype(dtype), format);
+}
+
+void TryPromoteCast(GraphManager &gm, const at::Tensor &self, const at::Tensor &other, const at::Scalar &alpha) {
+  if (in_native_kernel || !other.is_cuda()) return;
+  auto *cast = gm.MatchCast(other, false);
+  if (!cast || other.scalar_type() != at::kFloat || other.is_neg() ||
+      !Eligible(self) || self.scalar_type() != at::kFloat || self.is_neg() || self.device() != other.device() ||
+      self.sizes() != other.sizes() || self.is_alias_of(other) || self.is_alias_of(cast->input) ||
+      alpha.isBoolean() || alpha.isComplex() || !alpha.equal(1) || !CanDeferForAdd(cast->input)) {
+    return;
   }
-  NativeKernelScope native_scope;
-  it->second.original.callBoxed(op, BackendKeySet(), stack);
+  // External storages may share memory even with different StorageImpls.
+  auto dst = reinterpret_cast<uintptr_t>(self.data_ptr()), src = reinterpret_cast<uintptr_t>(cast->input.data_ptr());
+  if (dst <= src ? src - dst < self.nbytes() : dst - src < cast->input.nbytes()) return;
+  auto input = std::move(cast->input);
+  auto *graph = gm.PromoteCast();
+  graph->Write(other, graph->GetKernel().Cast(graph->Read(input), dvm::kFloat32));
+  graph->AppendSignature(kToCopy.name);
 }
 
 }  // namespace
+
+at::Tensor DeferredCast::AllocateResult(const at::Tensor &like, at::ScalarType dtype,
+                                        std::optional<at::MemoryFormat> format) {
+  auto output = AllocateCast(like, dtype, format);
+  result = output.tensor_data();
+  return output;
+}
+
+void DeferredCast::Run() {
+  // The original Autograd kernels have already attached their gradient edges.
+  // Filling the newly allocated tensors must preserve those edges and versions.
+  at::AutoDispatchBelowADInplaceOrView below_autograd;
+  NativeKernelScope native;
+  c10::StreamGuard guard{stream};
+  const bool keep_intermediate = intermediate.storage().use_count() > 1;
+  const bool keep_result = result.defined() && result.storage().use_count() > 1;
+  if (probabilities.defined()) {
+    if (keep_intermediate) {
+      at::_softmax_backward_data_out(intermediate, input, probabilities, dim, at::kFloat);
+      if (keep_result) result.copy_(intermediate);
+    } else if (keep_result) {
+      at::_softmax_backward_data_out(result, input, probabilities, dim, at::kHalf);
+      ++GetDispatchStats().softmax_casts_backward;
+    }
+  } else {
+    if (keep_intermediate) intermediate.copy_(input);
+    if (keep_result) {
+      at::_softmax_out(result, keep_intermediate ? intermediate : input, dim, !keep_intermediate);
+      if (!keep_intermediate) ++GetDispatchStats().softmax_casts_forward;
+    }
+  }
+}
+
+DispatchStats &GetDispatchStats() {
+  static DispatchStats stats;
+  return stats;
+}
 
 bool OpEnabled(const OpKey &key) {
   const Flags &f = GetFlags();
@@ -207,7 +294,10 @@ bool OpEnabled(const OpKey &key) {
 }
 
 void FlushForFallback(FlushReason reason) {
-  if (FusionActive()) {
+  // The deferred graph is empty most of the time between two non-fusible
+  // kernels. A lock-free flag keeps the per-op guard cost to an atomic load
+  // instead of the manager lock plus a Flush bookkeeping pass.
+  if (GraphManager::HasPending() && FusionActive()) {
     GraphManager::Instance().Flush(reason);
   }
 }
@@ -247,28 +337,22 @@ EmitResult DispatchBinary(const OpKey &key, dvm::BinaryType op, const at::Tensor
   return EmitBinary(ctx, op, a, b, alpha);
 }
 
-EmitResult DispatchBinaryInplace(const OpKey &key, dvm::BinaryType op, at::Tensor &self,
-                                 const at::Tensor &other, const at::Scalar &alpha) {
-  GraphManager::ScopedLock guard = GraphManager::Instance().Lock();
-  GraphKernel *k = nullptr;
-  if (IsWrappedScalar(other)) {
-    if (!Prepare(key, {self}, &k, 1) || ScalarPromotesAddSub(op, self, other)) {
-      return std::nullopt;
-    }
-    EmitCtx ctx{k, key.name.c_str()};
-    return EmitBinaryInplaceScalar(ctx, op, self, other.item(), alpha);
-  }
-  // add_ can consume a pending read operand when self is outside the graph.
-  // Keep the conservative boundary on both operands for other in-place ops.
-  const size_t writable_prefix = op == dvm::kAdd ? 1 : 2;
-  if (!Prepare(key, {self, other}, &k, writable_prefix)) {
+EmitResult DispatchAddInplace(const OpKey &key, at::Tensor &self, const at::Tensor &other,
+                              const at::Scalar &alpha) {
+  const bool contiguous = other.is_contiguous();
+  if (IsWrappedScalar(other) || (!contiguous && self.numel() < kMinTransposedAddElements)) {
     return std::nullopt;
   }
-  if (op == dvm::kAdd && !k->HasPendingProducer(self) && !k->HasPendingProducer(other)) {
+  auto &gm = GraphManager::Instance();
+  auto guard = gm.Lock();
+  GraphKernel *k = nullptr;
+  if (contiguous) TryPromoteCast(gm, self, other, alpha);
+  // Prepare flushes prior accesses to self. Only the read operand can extend a graph.
+  if (!Prepare(key, {self, other}, &k, 1) || (contiguous && !k->HasPendingProducer(other))) {
     return std::nullopt;
   }
   EmitCtx ctx{k, key.name.c_str()};
-  return EmitBinaryInplace(ctx, op, self, other, alpha);
+  return EmitAddInplace(ctx, self, other, alpha);
 }
 
 EmitResult DispatchBinaryScalar(const OpKey &key, dvm::BinaryType op, const at::Tensor &a,
@@ -280,17 +364,6 @@ EmitResult DispatchBinaryScalar(const OpKey &key, dvm::BinaryType op, const at::
   }
   EmitCtx ctx{k, key.name.c_str()};
   return EmitBinaryScalar(ctx, op, a, b, alpha);
-}
-
-EmitResult DispatchBinaryInplaceScalar(const OpKey &key, dvm::BinaryType op, at::Tensor &self,
-                                       const at::Scalar &other, const at::Scalar &alpha) {
-  GraphManager::ScopedLock guard = GraphManager::Instance().Lock();
-  GraphKernel *k = nullptr;
-  if (!Prepare(key, {self}, &k, 1)) {
-    return std::nullopt;
-  }
-  EmitCtx ctx{k, key.name.c_str()};
-  return EmitBinaryInplaceScalar(ctx, op, self, other, alpha);
 }
 
 EmitResult DispatchExpandedDiv(const OpKey &key, const at::Tensor &input, const at::Scalar &divisor) {
@@ -436,16 +509,6 @@ EmitResult DispatchClamp(const OpKey &key, const at::Tensor &a,
   return EmitClamp(ctx, a, min, max);
 }
 
-EmitResult DispatchReluInplace(const OpKey &key, at::Tensor &self) {
-  GraphManager::ScopedLock guard = GraphManager::Instance().Lock();
-  GraphKernel *k = nullptr;
-  if (!Prepare(key, {self}, &k, 1)) {
-    return std::nullopt;
-  }
-  EmitCtx ctx{k, key.name.c_str()};
-  return EmitReluInplace(ctx, self);
-}
-
 EmitResult DispatchReduction(const OpKey &key, const at::Tensor &a, at::OptionalIntArrayRef dims,
                              bool keepdim, std::optional<at::ScalarType> dtype, bool mean) {
   GraphManager::ScopedLock guard = GraphManager::Instance().Lock();
@@ -471,6 +534,124 @@ EmitResult DispatchReduction(const OpKey &key, const at::Tensor &a, at::Optional
 // ---------------------------------------------------------------------------
 
 namespace {
+
+// These rewrites avoid full-size casts using native ATen kernels. Only
+// _to_copy can also feed a VM graph, e.g. when add_ consumes the cast.
+namespace native_cast {
+
+bool Enabled(const at::Tensor &input, const OpKey &op) {
+  const Flags &f = GetFlags();
+  return !in_native_kernel && f.guards && OpEnabled(op) && !NameMatches(f.disable_ops, kToCopy.name) &&
+         input.is_cuda() && input.layout() == at::kStrided && input.is_contiguous() && !input.is_neg() &&
+         input.get_device() == c10::cuda::current_device() && !GetAdapter().CapturingNow();
+}
+
+bool CanFuseSoftmaxCast(const at::Tensor &t, const OpKey &op, int64_t dim = -1) {
+  // Both native dtype paths must use the same warp reduction.
+  constexpr int64_t kMaxWarpColumns = 1024;
+  return t.numel() >= kMinSoftmaxCastElements && t.size(-1) <= kMaxWarpColumns && (dim == -1 || dim == t.dim() - 1) &&
+         Enabled(t, kSoftmax) && !NameMatches(GetFlags().disable_ops, op.name);
+}
+
+at::Tensor WrapAutocastNllLoss(const at::Tensor &scores, const at::Tensor &target,
+                              const std::optional<at::Tensor> &weight, int64_t reduction, c10::SymInt ignore_index) {
+  FlushForFallback(FlushReason::kNonFusibleOp);
+  auto original = [&](const at::Tensor &values, const at::Tensor &labels, c10::SymInt ignored) {
+    return CallOriginal<at::Tensor>(kNllLoss, values, labels, weight, int64_t{reduction}, std::move(ignored));
+  };
+  // Indexing must also be valid for ignored rows. Small inputs do not
+  // amortise the row indices and compact labels.
+  if (weight || reduction != at::Reduction::Mean || scores.scalar_type() != at::kHalf ||
+      scores.dim() != 2 || scores.size(1) < kMinNllClasses || scores.numel() < kMinNllElements ||
+      ignore_index.is_symbolic() || ignore_index.expect_int() < -scores.size(1) ||
+      ignore_index.expect_int() >= scores.size(1) || !Enabled(scores, kNllLoss) ||
+      target.device() != scores.device() || target.scalar_type() != at::kLong ||
+      target.dim() != 1 || target.size(0) != scores.size(0) || !target.is_contiguous() || target.is_neg()) {
+    return original(scores, target, std::move(ignore_index));
+  }
+
+  // Select one score per row before AMP widens the input for the FP32 reduction.
+  NativeKernelScope native;
+  // Keep the original target as an index so backward checks its version.
+  auto rows = at::arange(target.numel(), target.options());
+  auto selected = at::index(scores, {rows, target}).unsqueeze(1);
+  // Indexing wraps negative columns. Make NLL reject any except ignore_index.
+  constexpr int64_t kIgnored = -100;
+  auto labels = at::where(target.eq(ignore_index.expect_int()), kIgnored, target.lt(0).to(at::kLong));
+  auto loss = original(selected, labels, kIgnored);
+  auto lock = GraphManager::Instance().Lock();
+  ++GetDispatchStats().nll_loss_casts;
+  return loss;
+}
+
+at::Tensor WrapToCopy(const at::Tensor &input, std::optional<at::ScalarType> dtype,
+                      std::optional<at::Layout> layout, std::optional<at::Device> device,
+                      std::optional<bool> pin_memory, bool non_blocking, std::optional<at::MemoryFormat> format) {
+  const bool widen = input.scalar_type() == at::kHalf && dtype == at::kFloat;
+  const bool narrow = input.scalar_type() == at::kFloat && dtype == at::kHalf && GraphManager::HasPending();
+  if (!in_native_kernel && (widen || narrow) && (!device || *device == input.device()) &&
+      (!layout || *layout == at::kStrided) && !pin_memory.value_or(false) && !non_blocking &&
+      (!format || *format == at::MemoryFormat::Preserve || *format == at::MemoryFormat::Contiguous)) {
+    GraphManager &gm = GraphManager::Instance();
+    if (CanFuseSoftmaxCast(input, widen ? kSoftmaxForward : kSoftmaxBackward) ||
+        (widen && !GraphManager::HasPending() && CanDeferForAdd(input))) {
+      auto lock = gm.Lock();
+      if (widen) {
+        auto output = AllocateCast(input, *dtype, format);
+        gm.DeferCast({input.tensor_data(), {}, output.tensor_data(), {}, -1, GetAdapter().CurrentStream()});
+        return output;
+      }
+      if (auto *cast = gm.MatchCast(input, true)) {
+        return cast->AllocateResult(input, *dtype, format);
+      }
+    }
+    if (GraphManager::HasPending() && Eligible(input) && input.numel() != 0 && !input.is_neg()) {
+      auto lock = gm.Lock();
+      GraphKernel *k = nullptr;
+      if (Prepare(kToCopy, {input}, &k) && k->HasPendingProducer(input)) {
+        auto output = AllocateCast(input, *dtype, format);
+        k->Write(output, k->GetKernel().Cast(k->Read(input), ToDvmDtype(*dtype)));
+        k->AppendSignature(kToCopy.name);
+        return output;
+      }
+    }
+  }
+  FlushForFallback(FlushReason::kNonFusibleOp);
+  return CallOriginal<at::Tensor>(kToCopy, input, std::move(dtype), std::move(layout), std::move(device),
+                                  std::move(pin_memory), bool{non_blocking}, std::move(format));
+}
+
+at::Tensor WrapSoftmax(const at::Tensor &input, int64_t dim, bool half_to_float) {
+  if (GraphManager::HasPending() && !half_to_float && input.scalar_type() == at::kFloat &&
+      CanFuseSoftmaxCast(input, kSoftmaxForward, dim)) {
+    GraphManager &gm = GraphManager::Instance();
+    auto lock = gm.Lock();
+    if (auto *cast = gm.MatchCast(input, false)) {
+      return cast->AllocateResult(input, at::kFloat, at::MemoryFormat::Contiguous);
+    }
+  }
+  FlushForFallback(FlushReason::kNonFusibleOp);
+  return CallOriginal<at::Tensor>(kSoftmaxForward, input, int64_t{dim}, bool{half_to_float});
+}
+
+at::Tensor WrapSoftmaxBackward(const at::Tensor &grad, const at::Tensor &probabilities, int64_t dim,
+                               at::ScalarType input_dtype) {
+  if (input_dtype == at::kFloat && grad.scalar_type() == at::kFloat && probabilities.scalar_type() == at::kFloat &&
+      probabilities.device() == grad.device() && probabilities.layout() == at::kStrided &&
+      probabilities.is_contiguous() && !probabilities.is_neg() && grad.sizes() == probabilities.sizes() &&
+      CanFuseSoftmaxCast(grad, kSoftmaxBackward, dim)) {
+    GraphManager &gm = GraphManager::Instance();
+    auto lock = gm.Lock();
+    auto output = GetAdapter().Allocate(grad.sizes(), grad.options());
+    gm.DeferCast({grad.tensor_data(), probabilities.tensor_data(), output.tensor_data(), {}, dim,
+                  GetAdapter().CurrentStream()});
+    return output;
+  }
+  FlushForFallback(FlushReason::kNonFusibleOp);
+  return CallOriginal<at::Tensor>(kSoftmaxBackward, grad, probabilities, int64_t{dim}, at::ScalarType{input_dtype});
+}
+
+}  // namespace native_cast
 
 at::Tensor WrapAddTensor(const at::Tensor &a, const at::Tensor &b, const at::Scalar &alpha) {
   static const OpKey kKey{"aten::add", "Tensor"};
@@ -701,118 +882,29 @@ at::Tensor &WrapMaskedFillInplace(at::Tensor &self, const at::Tensor &mask, cons
     return self;
   }
   FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  stack.push_back(mask);
-  stack.push_back(value);
-  CallOriginalBoxed(kKey, &stack);
+  CallOriginal<at::Tensor &>(kKey, self, mask, value);
   return self;
 }
 
 at::Tensor &WrapAddInplace(at::Tensor &self, const at::Tensor &other, const at::Scalar &alpha) {
-  static const OpKey kKey{"aten::add_", "Tensor"};
-  if (auto out = DispatchBinaryInplace(kKey, dvm::kAdd, self, other, alpha); out.has_value()) {
+  if (auto out = DispatchAddInplace(kAddInplace, self, other, alpha); out.has_value()) {
     return self;
   }
   FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  stack.push_back(other);
-  stack.push_back(alpha);
-  CallOriginalBoxed(kKey, &stack);
-  return self;
-}
-
-at::Tensor &WrapSubInplace(at::Tensor &self, const at::Tensor &other, const at::Scalar &alpha) {
-  static const OpKey kKey{"aten::sub_", "Tensor"};
-  if (auto out = DispatchBinaryInplace(kKey, dvm::kSub, self, other, alpha); out.has_value()) {
-    return self;
-  }
-  FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  stack.push_back(other);
-  stack.push_back(alpha);
-  CallOriginalBoxed(kKey, &stack);
-  return self;
-}
-
-at::Tensor &WrapAddInplaceScalar(at::Tensor &self, const at::Scalar &other, const at::Scalar &alpha) {
-  static const OpKey kKey{"aten::add_", "Scalar"};
-  if (auto out = DispatchBinaryInplaceScalar(kKey, dvm::kAdd, self, other, alpha); out.has_value()) {
-    return self;
-  }
-  FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  stack.push_back(other);
-  stack.push_back(alpha);
-  CallOriginalBoxed(kKey, &stack);
-  return self;
-}
-
-at::Tensor &WrapSubInplaceScalar(at::Tensor &self, const at::Scalar &other, const at::Scalar &alpha) {
-  static const OpKey kKey{"aten::sub_", "Scalar"};
-  if (auto out = DispatchBinaryInplaceScalar(kKey, dvm::kSub, self, other, alpha); out.has_value()) {
-    return self;
-  }
-  FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  stack.push_back(other);
-  stack.push_back(alpha);
-  CallOriginalBoxed(kKey, &stack);
-  return self;
-}
-
-at::Tensor &WrapMulInplace(at::Tensor &self, const at::Tensor &other) {
-  static const OpKey kKey{"aten::mul_", "Tensor"};
-  if (auto out = DispatchBinaryInplace(kKey, dvm::kMul, self, other); out.has_value()) {
-    return self;
-  }
-  FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  stack.push_back(other);
-  CallOriginalBoxed(kKey, &stack);
-  return self;
-}
-
-at::Tensor &WrapDivInplace(at::Tensor &self, const at::Tensor &other) {
-  static const OpKey kKey{"aten::div_", "Tensor"};
-  if (auto out = DispatchBinaryInplace(kKey, dvm::kDiv, self, other); out.has_value()) {
-    return self;
-  }
-  FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  stack.push_back(other);
-  CallOriginalBoxed(kKey, &stack);
-  return self;
-}
-
-at::Tensor &WrapReluInplace(at::Tensor &self) {
-  static const OpKey kKey{"aten::relu_", ""};
-  if (auto out = DispatchReluInplace(kKey, self); out.has_value()) {
-    return self;
-  }
-  FlushForFallback(FlushReason::kWriteAlias);
-  c10::Stack stack;
-  stack.push_back(self);
-  CallOriginalBoxed(kKey, &stack);
+  CallOriginal<at::Tensor &>(kAddInplace, self, other, alpha);
   return self;
 }
 
 /** Registered as an override after the original has been captured. */
 template <typename Fn>
 bool RegisterWrapper(const OpKey &key, Fn fn) {
-  Slot &slot = SlotFor(key);
+  Slot &slot = Slots()[key];
   if (!CaptureInto(key, &slot)) {
     return false;
   }
   c10::OperatorName name{key.name, key.overload};
   GetRegistry().handles.push_back(c10::Dispatcher::singleton().registerImpl(
-      name, kBackend, c10::KernelFunction::makeFromUnboxedRuntimeFunction(fn),
+      name, key.dispatch, c10::KernelFunction::makeFromUnboxedRuntimeFunction(fn),
       c10::impl::CppSignature::make<Fn>(), nullptr, "torch_dvm"));
   ++GetRegistry().fusible;
   return true;
@@ -862,16 +954,68 @@ void InstallFusibleWrappers() {
   RegisterWrapper(OpKey{"aten::sum", "dim_IntList"}, &WrapSumDim);
   RegisterWrapper(OpKey{"aten::mean", ""}, &WrapMean);
   RegisterWrapper(OpKey{"aten::mean", "dim"}, &WrapMeanDim);
-  RegisterWrapper(OpKey{"aten::add_", "Tensor"}, &WrapAddInplace);
-  RegisterWrapper(OpKey{"aten::sub_", "Tensor"}, &WrapSubInplace);
-  RegisterWrapper(OpKey{"aten::add_", "Scalar"}, &WrapAddInplaceScalar);
-  RegisterWrapper(OpKey{"aten::sub_", "Scalar"}, &WrapSubInplaceScalar);
-  RegisterWrapper(OpKey{"aten::mul_", "Tensor"}, &WrapMulInplace);
-  RegisterWrapper(OpKey{"aten::div_", "Tensor"}, &WrapDivInplace);
-  RegisterWrapper(OpKey{"aten::relu_", ""}, &WrapReluInplace);
+  RegisterWrapper(kAddInplace, &WrapAddInplace);
 }
 
 #undef DVM_TORCH_REGISTER_UNARY
+
+void InstallNativeCastWrappers() {
+  if (!GetFlags().guards) return;
+  RegisterWrapper(kToCopy, &native_cast::WrapToCopy);
+  RegisterWrapper(kSoftmaxForward, &native_cast::WrapSoftmax);
+  RegisterWrapper(kSoftmaxBackward, &native_cast::WrapSoftmaxBackward);
+  RegisterWrapper(kNllLoss, &native_cast::WrapAutocastNllLoss);
+}
+
+// Each guard owns the native kernel captured before installing its override.
+// Flush even at collective boundaries where ranks can have different pending work.
+class BoxedGuard : public c10::OperatorKernel {
+ public:
+  explicit BoxedGuard(const c10::KernelFunction &original) : original_(original) {}
+
+  void operator()(const c10::OperatorHandle &op, c10::DispatchKeySet, c10::Stack *stack) {
+    FlushForFallback(FlushReason::kNonFusibleOp);
+    NativeKernelScope native_scope;
+    original_.callBoxed(op, BackendKeySet(), stack);
+  }
+
+ private:
+  c10::KernelFunction original_;
+};
+
+template <typename Schema>
+class UnboxedGuard;
+
+template <typename Ret, typename... Args>
+class UnboxedGuard<Ret(Args...)> : public c10::OperatorKernel {
+ public:
+  UnboxedGuard(const Slot &slot, FlushReason reason) : slot_(slot), reason_(reason) {}
+
+  Ret operator()(Args... args) {
+    FlushForFallback(reason_);
+    return slot_.Call<Ret>(BackendKeySet(), std::forward<Args>(args)...);
+  }
+
+ private:
+  Slot slot_;
+  FlushReason reason_;
+};
+
+template <typename Op>
+void InstallUnboxedGuard(std::unordered_set<c10::OperatorName> &remaining,
+                         FlushReason reason = FlushReason::kNonFusibleOp) {
+  c10::OperatorName name{Op::name, Op::overload_name};
+  // Write boundaries are mandatory even when broad coverage is disabled.
+  if (!remaining.erase(name) && reason != FlushReason::kWriteAlias) return;
+  OpKey key{Op::name, Op::overload_name};
+  Slot slot;
+  if (Slots().count(key) || !CaptureInto(key, &slot)) return;
+  using Guard = UnboxedGuard<typename Op::schema>;
+  auto kernel = c10::KernelFunction::makeFromUnboxedFunctor<false, Guard>(std::make_unique<Guard>(slot, reason));
+  GetRegistry().handles.push_back(c10::Dispatcher::singleton().registerImpl(
+      name, kBackend, std::move(kernel), std::nullopt, nullptr, "torch_dvm-guard"));
+  ++GetRegistry().guarded;
+}
 
 /**
  * Register a guard on every remaining CUDA op.
@@ -887,12 +1031,43 @@ void InstallCoverageGuards() {
   // CompositeExplicitAutograd alias key. Enumerating the CUDA key alone misses
   // it, and a missed op silently reads uncomputed memory. Registering our guard
   // on the CUDA key still wins, because a backend key outranks an alias key.
-  auto names = dispatcher.getRegistrationsForDispatchKey(kBackend);
-  auto composite =
-      dispatcher.getRegistrationsForDispatchKey(c10::DispatchKey::CompositeExplicitAutograd);
-  names.insert(names.end(), composite.begin(), composite.end());
+  std::unordered_set<c10::OperatorName> names;
+  if (GetFlags().guards) {
+    for (auto key : {kBackend, c10::DispatchKey::CompositeExplicitAutograd}) {
+      auto ops = dispatcher.getRegistrationsForDispatchKey(key);
+      names.insert(ops.begin(), ops.end());
+    }
+  }
 
-  auto &slots = Slots();
+  // Native in-place operations must materialize both the destination and any pending inputs.
+  InstallUnboxedGuard<at::_ops::add__Scalar>(names, FlushReason::kWriteAlias);
+  InstallUnboxedGuard<at::_ops::sub__Scalar>(names, FlushReason::kWriteAlias);
+  InstallUnboxedGuard<at::_ops::sub__Tensor>(names, FlushReason::kWriteAlias);
+  InstallUnboxedGuard<at::_ops::mul__Tensor>(names, FlushReason::kWriteAlias);
+  InstallUnboxedGuard<at::_ops::div__Tensor>(names, FlushReason::kWriteAlias);
+  InstallUnboxedGuard<at::_ops::relu_>(names, FlushReason::kWriteAlias);
+
+  // Frequent native calls avoid a boxed Stack round trip. ATen supplies both the key and the signature.
+  InstallUnboxedGuard<at::_ops::as_strided>(names);
+  InstallUnboxedGuard<at::_ops::view>(names);
+  InstallUnboxedGuard<at::_ops::t>(names);
+  InstallUnboxedGuard<at::_ops::transpose_int>(names);
+  InstallUnboxedGuard<at::_ops::_local_scalar_dense>(names);
+  InstallUnboxedGuard<at::_ops::empty_like>(names);
+  InstallUnboxedGuard<at::_ops::addmm>(names);
+  InstallUnboxedGuard<at::_ops::mm>(names);
+  InstallUnboxedGuard<at::_ops::convolution>(names);
+  InstallUnboxedGuard<at::_ops::_convolution>(names);
+  InstallUnboxedGuard<at::_ops::cudnn_convolution>(names);
+  InstallUnboxedGuard<at::_ops::cudnn_batch_norm>(names);
+  InstallUnboxedGuard<at::_ops::cudnn_batch_norm_backward>(names);
+  InstallUnboxedGuard<at::_ops::convolution_backward>(names);
+  InstallUnboxedGuard<at::_ops::threshold_backward>(names);
+  InstallUnboxedGuard<at::_ops::max_pool2d_with_indices>(names);
+  InstallUnboxedGuard<at::_ops::max_pool2d_with_indices_backward>(names);
+  InstallUnboxedGuard<at::_ops::_adaptive_avg_pool2d_backward>(names);
+
+  const auto &slots = Slots();
   for (const auto &name : names) {
     OpKey key{name.name, name.overload_name};
     // aten covers elementwise work; the two collective namespaces carry tensors
@@ -904,21 +1079,16 @@ void InstallCoverageGuards() {
     if (!covered) {
       continue;
     }
-    std::string text = ToString(key);
-    if (slots.count(text) != 0) {
+    if (slots.count(key) != 0) {
       continue;  // already has a hand-written wrapper
     }
     Slot slot;
     if (!CaptureInto(key, &slot)) {
       continue;
     }
-    auto found = dispatcher.findOp(name);
-    if (!found.has_value()) {
-      continue;
-    }
     // An op with no Tensor argument cannot consume a pending value.
     bool has_tensor_arg = false;
-    for (const auto &arg : found->schema().arguments()) {
+    for (const auto &arg : slot.handle->schema().arguments()) {
       const auto &type = arg.type();
       if (type->kind() == c10::TypeKind::TensorType) {
         has_tensor_arg = true;
@@ -935,10 +1105,9 @@ void InstallCoverageGuards() {
     if (!has_tensor_arg) {
       continue;
     }
-    slots[text] = slot;
+    auto kernel = c10::KernelFunction::makeFromBoxedFunctor(std::make_unique<BoxedGuard>(slot.original));
     GetRegistry().handles.push_back(dispatcher.registerImpl(
-        name, kBackend, c10::KernelFunction::makeFromBoxedFunction<&GenericGuard>(), std::nullopt,
-        nullptr, "torch_dvm-guard"));
+        name, kBackend, std::move(kernel), std::nullopt, nullptr, "torch_dvm-guard"));
     ++GetRegistry().guarded;
   }
 }
@@ -950,9 +1119,8 @@ void InstallOverrides() {
     return;
   }
   InstallFusibleWrappers();
-  if (GetFlags().guards) {
-    InstallCoverageGuards();
-  }
+  InstallNativeCastWrappers();
+  InstallCoverageGuards();
 }
 
 void UninstallOverrides() {

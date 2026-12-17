@@ -266,7 +266,9 @@ class Code : public CodeWrap {
 
  public:
 #ifdef DVM_ARCH_GPU
-  enum VmType { kVmDefault = 0, kVmPointwise };
+  enum VmType { kVmDefault = 0, kVmPointwise, kVmTranspose };
+  gpu::vTransposeProgram &GetTranspose() { return *reinterpret_cast<gpu::vTransposeProgram *>(data_); }
+  const gpu::vTransposeProgram &GetTranspose() const { return *reinterpret_cast<const gpu::vTransposeProgram *>(data_); }
   gpu::vPwProgram &GetPointwise() { return *reinterpret_cast<gpu::vPwProgram *>(data_); }
   const gpu::vPwProgram &GetPointwise() const { return *reinterpret_cast<const gpu::vPwProgram *>(data_); }
   void ArchClear() {

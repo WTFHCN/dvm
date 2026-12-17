@@ -93,7 +93,7 @@ def test_compact_storage_write_obeys_read_order(write_first):
         actual = expanded / 128
         if not write_first:
             compact.mul_(2)
-    assert torch_dvm.stats()["by_reason"]["WriteAlias"] >= 1
+    assert torch_dvm.stats()["by_reason"].get("WriteAlias", 0) == (0 if write_first else 1)
     close(actual, expected)
     close(compact, initial * 2)
 

@@ -18,12 +18,14 @@
 #define _DVM_TORCH_FUSION_CORE_GRAPH_H_
 
 #include <ATen/core/Tensor.h>
+#include <c10/core/Stream.h>
 #include <dvm.h>
 
 #include <array>
+#include <deque>
 #include <map>
-#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -85,11 +87,10 @@ class GraphKernel {
   void RecordBoolPredicate(dvm::NDObject *result, dvm::NDObject *input, bool inverted);
 
   /** Keep reduction dimensions alive until the deferred kernel is destroyed. */
-  dvm::NDObject *ReduceSum(dvm::NDObject *input, const std::vector<int64_t> &dims,
-                           bool keepdim);
+  dvm::NDObject *ReduceSum(dvm::NDObject *input, at::IntArrayRef dims, bool keepdim);
 
   /** Keep broadcast dimensions alive until the deferred kernel is destroyed. */
-  dvm::NDObject *Broadcast(dvm::NDObject *input, const std::vector<int64_t> &shape);
+  dvm::NDObject *Broadcast(dvm::NDObject *input, at::IntArrayRef shape);
 
   /** Register a freshly produced value; the store is deferred. */
   void Write(const at::Tensor &out, dvm::NDObject *value);
@@ -116,7 +117,7 @@ class GraphKernel {
     return PendingCount() + reduction_ops_ >= 62 || trim_.ShouldTrim();
   }
 
-  bool Flush(void *stream, Stats *stats);
+  bool Flush(c10::Stream stream, Stats *stats);
 
   void Reset();
 
@@ -135,7 +136,7 @@ class GraphKernel {
 
   dvm::NDObject *LoadStorage(const at::Tensor &t, TensorEntry &e);
   void RecordStore(const at::Tensor &t, dvm::NDObject *value, bool inplace);
-  dvm::IntArrayRef *HoldShape(const std::vector<int64_t> &shape);
+  dvm::IntArrayRef *HoldShape(at::IntArrayRef shape);
 
   SideTable table_;
   // Immutable node identities keep predicate origins separate from later writes
@@ -150,10 +151,24 @@ class GraphKernel {
   TrimPolicy trim_;
   std::vector<PendingStore> pending_stores_;
 
-  /// DVM keeps IntArrayRef pointers and never copies: these must outlive the kernel.
-  std::vector<std::unique_ptr<std::vector<int64_t>>> shape_storage_;
-  std::vector<std::unique_ptr<dvm::IntArrayRef>> shape_refs_;
+  // DVM borrows both pointers until Reset. Appending to a deque keeps them stable.
+  struct Shape {
+    at::DimVector values;
+    dvm::IntArrayRef ref;
+  };
+  std::deque<Shape> shapes_;
+  size_t used_shapes_{0};
   dvm::Kernel kernel_;
+};
+
+// Private TensorImpls pin the allocations and geometry without retaining user tensors.
+struct DeferredCast {
+  at::Tensor input, probabilities, intermediate, result;
+  int64_t dim;
+  c10::Stream stream;
+
+  at::Tensor AllocateResult(const at::Tensor &like, at::ScalarType dtype, std::optional<at::MemoryFormat> format);
+  void Run();
 };
 
 /**
@@ -170,18 +185,22 @@ class GraphManager {
   using ScopedLock = std::unique_lock<std::recursive_mutex>;
   ScopedLock Lock();
 
-  GraphKernel *Get();
+  GraphKernel *Get(c10::Stream stream);
+  // The caller holds the graph lock while installing or extending a cast.
+  void DeferCast(DeferredCast cast);
+  DeferredCast *MatchCast(const at::Tensor &t, bool backward);
+  GraphKernel *PromoteCast();
   /** Forget the current graph without launching (used by capture and shutdown). */
   void Discard();
   void Flush(FlushReason reason);
 
   bool NeedFlushForInputs(at::TensorList inputs, size_t writable_prefix = 0,
                           bool reuse_produced_writes = false) const;
-  bool HasPending() const;
+  // Lock-free check for either a pending VM store or a deferred native operation.
+  static bool HasPending();
 
   Stats &GetStats() { return stats_; }
   std::map<FlushReason, size_t> ReasonTotals() const;
-  void ResetStats();
 
   void SetEnabled(bool on);
 
@@ -206,7 +225,8 @@ class GraphManager {
 
   mutable std::recursive_mutex mu_;
   GraphKernel *current_{nullptr};
-  void *current_stream_{nullptr};
+  std::optional<DeferredCast> pending_cast_;
+  std::optional<c10::Stream> current_stream_;
   std::thread::id owner_;
   Stats stats_;
   bool in_capture_{false};

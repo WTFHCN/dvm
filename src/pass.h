@@ -60,12 +60,38 @@ class ObjectList {
   size_t capacity_;
 };
 
+inline size_t GetInputsNum(NDObject *obj) {
+  size_t count = 0;
+  obj->ForInput([&count](NDObject *) {
+    ++count;
+  });
+  return count;
+}
+
 class BasicBlock : public ObjectList {
  public:
   struct Edge {
     int64_t next;
     NDObject *user;
   };
+
+  struct UserIterator {
+    const Edge *edges;
+    int index;
+    NDObject *operator*() const { return edges[index].user; }
+    UserIterator &operator++() {
+      index = edges[index].next;
+      return *this;
+    }
+    bool operator!=(const UserIterator &other) const { return index != other.index; }
+  };
+
+  struct UserRange {
+    UserIterator first, last;
+    UserIterator begin() const { return first; }
+    UserIterator end() const { return last; }
+  };
+
   BasicBlock(const std::vector<NDObject *> &objects, GraphTracker *tracker = nullptr, bool is_dynamic = false);
 
   inline size_t size() const { return size_; }
@@ -75,6 +101,7 @@ class BasicBlock : public ObjectList {
   void Erase(NDObject *object);
   void RemoveEdge(NDObject *pred, NDObject *user);
   NDObject *Move(NDObject *pos, NDObject *object);
+  // Update all occurrences of old in this user. Both values must be in the block.
   void UpdateInput(NDObject *obj, NDObject *old, NDObject *update);
 
   void PushFront(NDObject *ptr) { Insert(Begin(), ptr); }
@@ -85,14 +112,10 @@ class BasicBlock : public ObjectList {
 
   void Export(std::vector<NDObject *> &objects);
 
-  // Will fail when object is not exist in the context.
-  // And users may duplicate
-  std::vector<NDObject *> GetUsers(NDObject *object) const {
-    std::vector<NDObject *> res;
-    for (auto idx = GetHead(object); idx != -1; idx = edges_[idx].next) {
-      res.push_back(edges_[idx].user);
-    }
-    return res;
+  // Each input slot contributes a use, even when a user repeats an operand.
+  // This view borrows the edge storage. Use ReplaceUsesIf when editing the graph.
+  UserRange GetUsers(NDObject *object) const {
+    return {{edges_.data(), GetHead(object)}, {edges_.data(), -1}};
   }
 
   size_t GetUserNum(NDObject *object) const {
@@ -113,6 +136,32 @@ class BasicBlock : public ObjectList {
     SetHead(obj, static_cast<int>(edges_.size() - 1));
   }
 
+  // Both nodes must be in the block. Keep a newly inserted wrapper's input intact.
+  // The predicate may inspect the user but must not mutate the block.
+  template <typename Pred>
+  void ReplaceUsesIf(NDObject *old, NDObject *replacement, Pred select) {
+    if (old == replacement) {
+      return;
+    }
+    int prev = -1;
+    for (int i = GetHead(old); i != -1;) {
+      auto &edge = edges_[i];
+      int next = edge.next;
+      auto *user = edge.user;
+      if (user != replacement && select(user) && Rebind(user, old, replacement)) {
+        UnlinkEdge(old, prev, next);
+        edge.next = GetHead(replacement);
+        SetHead(replacement, i);
+      } else {
+        prev = i;
+      }
+      i = next;
+    }
+  }
+  void ReplaceAllUses(NDObject *old, NDObject *replacement) {
+    ReplaceUsesIf(old, replacement, [](NDObject *) { return true; });
+  }
+
   GraphTracker *Tracker() { return tracker_; }
 
   std::vector<NDObject *> dels_;
@@ -122,6 +171,25 @@ class BasicBlock : public ObjectList {
  protected:
   static int GetHead(NDObject *obj) { return obj->xbuf_; }
   static void SetHead(NDObject *obj, int head) { obj->xbuf_ = head; }
+
+  void AddInputs(NDObject *user) {
+    user->ForInput([this, user](NDObject *input) {
+      AddUser(input, user);
+    });
+  }
+  void DelInputs(NDObject *user) {
+    user->ForInput([this, user](NDObject *input) {
+      RemoveEdge(input, user);
+    });
+  }
+  void UnlinkEdge(NDObject *op, int prev, int next) {
+    if (prev == -1) {
+      SetHead(op, next);
+    } else {
+      edges_[prev].next = next;
+    }
+  }
+  bool Rebind(NDObject *user, NDObject *old, NDObject *replacement);
 
   std::vector<Edge> edges_;
   GraphTracker *tracker_;

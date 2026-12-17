@@ -230,19 +230,15 @@ static int64_t SelectExactDivisor(int64_t value, int64_t limit) {
 }
 
 int64_t FractalSchGen::CodeGen() {
-  constexpr int64_t min_dim_limit = 6;
   int h_idx = -1;
   int64_t item_size = 0;
   uint64_t fractal_mask = 0;
   for (size_t i = 0; i < kernel_->load_num_; ++i) {
     auto load = static_cast<NDAccess *>(kernel_->static_ops_[i]);
-    if (load->stride_ == nullptr) {
-      continue;
-    }
-    auto &stride = *load->stride_;
-    auto &dims = load->Ndd()->dims;
-    int64_t type_size = ITEM_SIZE[load->type_id_];
-    if (stride[0] != type_size && dims[0] >= min_dim_limit) {
+    if (PreCheck(load)) {
+      auto &stride = *load->stride_;
+      auto &dims = load->Ndd()->dims;
+      int64_t type_size = ITEM_SIZE[load->type_id_];
       if (h_idx == -1) {
         if (type_size != 2 && type_size != 4) {
           continue;

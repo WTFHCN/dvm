@@ -15,10 +15,12 @@
  */
 #include "dispatch/registry.h"
 
+#include <c10/util/hash.h>
+
 namespace dvm_torch {
 
-std::string ToString(const OpKey &k) {
-  return k.overload.empty() ? k.name : k.name + "." + k.overload;
+size_t OpKeyHash::operator()(const OpKey &key) const {
+  return c10::get_hash(key.name, key.overload, key.dispatch);
 }
 
 Registry &GetRegistry() {

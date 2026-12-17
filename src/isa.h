@@ -2532,6 +2532,13 @@ struct vProgEntry {
 __aicore_inline__ uint64_t vFftsSyncConfig(uint64_t mode, uint64_t event_id) { return 1ul | mode << 4 | event_id << 8; }
 
 namespace dvm::gpu {
+struct vTransposeProgram {
+  uint64_t destination, dense, source;
+  uint32_t rows, columns;
+  vSimdInsnID op;
+  bool half_destination, broadcast_batch;
+};
+
 constexpr int kPointwiseRegs = 4;
 
 enum vPwOpId : uint32_t {

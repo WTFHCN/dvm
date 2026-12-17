@@ -952,7 +952,8 @@ uint64_t NDLoad::EmitView(VectorKernel &k) {
   fold_dim.resize(fold_idx + 1);
   fold_stride.resize(fold_idx + 1);
   int64_t item_size = ITEM_SIZE[type_id_];
-  if (fold_stride[0] == item_size) {
+  // The GPU strided loader also handles a contiguous innermost dimension.
+  if (fold_stride[0] == item_size && g_system.Arch() != kAiCore_Gpu) {
     vViewLoad op;
     uint64_t *var_insn = insn_ + vViewLoad::VAR_OFFSET;
     op.xd = xbuf_;

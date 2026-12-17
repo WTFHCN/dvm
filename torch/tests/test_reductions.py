@@ -161,23 +161,6 @@ def test_many_reduction_branches_trim_and_resume():
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_same_storage_different_shape_reduction():
-    x = torch.arange(15, dtype=torch.float32, device="cuda").reshape(3, 5)
-    view = x.view(5, 3)
-    expected = (x * 2).sum(dim=0), (view * 2).sum(dim=0)
-    with fused():
-        x.mul_(2)
-        base_sum = x.sum(dim=0)
-        assert torch_dvm.stats()["flushes"] == 0
-        view_sum = view.sum(dim=0)
-        assert torch_dvm.stats()["flushes"] == 1
-    stats = torch_dvm.stats()
-    assert stats["by_reason"]["WriteAlias"] == 1
-    assert stats["graph_sizes"] == {2: 1}
-    torch.testing.assert_close((base_sum, view_sum), expected, rtol=0, atol=0)
-
-
-@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_noncontiguous_reduction_and_out_buffer():
     x = torch.randn(3, 5, device="cuda")
     out = torch.empty(3, device="cuda")

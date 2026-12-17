@@ -20,6 +20,7 @@
 #include "xkernel.h"
 #include "comm.h"
 #include "msprof.h"
+#include "schedule.h"
 
 namespace dvm {
 namespace {
@@ -1593,6 +1594,10 @@ class EagerVector : public VectorKernel {
     code_.Clear();
     load_num_ = 0;
     static_ops_.clear();
+    if (sch_gen_) {
+      delete sch_gen_;
+      sch_gen_ = nullptr;
+    }
   }
 
   void CodeGenCube(CubeOp *mm, CubeTuner *tuner) {
@@ -1675,8 +1680,11 @@ class EagerVector : public VectorKernel {
       ProcessIdle();
       return 0;
     }
+    if (sch_gen_ && sch_gen_->CodeGen() == 0) {
+      return 0;
+    }
     const int64_t live_peak = Analyze();
-    if (TryEmitPointwise(live_peak)) return 0;
+    if (TryEmitGpuProgram(live_peak)) return 0;
     const int64_t tile_size_limit = TileSizeLimit(live_peak);
     TileUpdate update;
     ShapeTiling(tile_size_limit, core_total, update);
@@ -1711,6 +1719,7 @@ class EagerVector : public VectorKernel {
   uint64_t &GetWsReloc() { return block_align_; }
 
   CubeOp *mm_;
+  SchGenHelper *sch_gen_{nullptr};
 };
 
 class EagerArea {
@@ -2539,6 +2548,9 @@ void _SplitKernel::BuildKernel(EagerVector *kernel, const EagerArea *area, WsAll
       if (!(op->flags_ & OBJ_FLAG_EAGER)) {
         ctx_->gen_.push_back(static_cast<NDAccess *>(op));
       }
+      if (op->obj_id_ == kViewLoad && FractalSchGen::PreCheck(op) && !kernel->sch_gen_) {
+        kernel->sch_gen_ = new FractalSchGen(kernel);
+      }
     } else if (auto store = GetStore(op); store && store->addr_.gm) {
       ASSERT(store->SharedNdd());
       if (op->obj_id_ == kReshape) {
@@ -3288,6 +3300,8 @@ void SplitEagerLazy::GenKernel(EagerVector *kernel) {
         store->nd_.data = op->nd_.data;
         kernel->EagerVector::Append(store);
       }
+    } else if (op->obj_id_ == kViewLoad && FractalSchGen::PreCheck(op) && !kernel->sch_gen_) {
+      kernel->sch_gen_ = new FractalSchGen(kernel);
     }
     SetArea(op, -1);
   });

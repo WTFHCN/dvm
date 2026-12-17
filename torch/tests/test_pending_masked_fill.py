@@ -76,19 +76,16 @@ def test_repeated_masked_writes_keep_each_predicate_value():
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize("first_inplace", [False, True])
-def test_masked_write_keeps_boundary_for_any_earlier_memory_load(first_inplace):
+def test_masked_write_keeps_boundary_for_any_earlier_memory_load():
     x = torch.arange(32 * 16, device="cuda", dtype=torch.float32).reshape(32, 16)
     mask = x == 2
 
     def run(value):
-        if first_inplace:
-            value.mul_(2)
         earlier = value * 3
         value.masked_fill_(mask, -7)
         return earlier, value
 
-    stats = check_fusion(lambda: run(x.clone()), graphs={2: 1, 1: 1} if first_inplace else {1: 2})
+    stats = check_fusion(lambda: run(x.clone()), graphs={1: 2})
     assert stats["by_reason"]["WriteAlias"] >= 1
 
 
@@ -106,21 +103,6 @@ def test_masked_write_preserves_read_mask_view_boundary():
 
     stats = check_fusion(run, graphs={2: 1, 1: 1})
     assert stats["by_reason"]["WriteAlias"] >= 1
-
-
-@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_masked_write_to_view_of_pending_inplace_result_flushes():
-    x = torch.arange(32 * 16, device="cuda", dtype=torch.float32).reshape(32, 16)
-    view = x[1:]
-    mask = torch.ones_like(view, dtype=torch.bool)
-    expected = x * 2
-    expected[1:].masked_fill_(mask, -3)
-    with fused():
-        x.mul_(2)
-        view.masked_fill_(mask, -3)
-    assert torch_dvm.stats()["graph_sizes"] == {1: 2}
-    assert torch_dvm.stats()["by_reason"]["WriteAlias"] >= 1
-    torch.testing.assert_close(x, expected, rtol=0, atol=0)
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')

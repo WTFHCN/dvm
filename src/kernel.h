@@ -191,14 +191,14 @@ class VectorKernel : public VKernel {
     return core_limit < tile_num ? core_limit : tile_num;
   }
 
-  bool TryEmitPointwise(int64_t live_peak);
+  bool TryEmitGpuProgram(int64_t live_peak);
 #else
   uint32_t CompactBlockDim(uint64_t core_limit) {
     auto tile_per_block = (tile_num_ + core_limit - 1) / core_limit;
     return (tile_num_ + tile_per_block - 1) / tile_per_block;
   }
 
-  bool TryEmitPointwise(int64_t) { return false; }
+  bool TryEmitGpuProgram(int64_t) { return false; }
 #endif
 
   void InOutReusePlan(const DimArray *dom = nullptr);

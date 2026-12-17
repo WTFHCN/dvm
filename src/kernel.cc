@@ -204,6 +204,14 @@ struct AccessPlan {
   enum { MAX_RANGE = 3 };
   vPwAccess::AccType type;
   uint64_t ranges[MAX_RANGE];
+
+  bool Aligned(const NDAccess &access, uint32_t lanes) const {
+    if (type == vPwAccess::kAccBroadcastAll) return true;
+    if (ranges[0] % lanes) return false;
+    // BroadcastX reads one scalar. Non-eager workspace addresses may still be slot indices.
+    return type == vPwAccess::kAccBroadcastX || !(access.flags_ & OBJ_FLAG_EAGER) ||
+           access.addr_.data % (lanes * sizeof(float)) == 0;
+  }
 };
 
 bool GetIndex(const DimArray &shape, const DimArray &domain, AccessPlan &plan) {
@@ -253,6 +261,73 @@ static const uint32_t kPwBinaryIds[kBinaryTypeEnd] = {
 static const uint32_t kPwBinarySIds[kBinarySOpEnd] = {
   0, 0, 0, 0, 0, 0, V_PW_ADDS, V_PW_MULS, V_PW_DIVS, V_PW_SDIV, V_PW_MAXS, V_PW_MINS,
 };
+
+// The dense operand may be updated in place. A transposed read must never overlap the store.
+// An FP16 dense operand is widened before arithmetic and rounded on store.
+static bool BuildTransposed(VectorKernel &kernel) {
+  auto &code = kernel.code_;
+  const auto &io = kernel.static_ops_;
+  if (code.wrap_ || kernel.load_num_ != 2 || io.size() != 3 ||
+      (io[0]->obj_id_ != kViewLoad && io[1]->obj_id_ != kViewLoad)) return false;
+
+  const auto &ops = kernel.objects_;
+  if (ops.empty() || ops.back()->obj_id_ != kStore) return false;
+  auto store = static_cast<NDStore *>(ops.back());
+  const bool half = store->type_id_ == kFloat16;
+  if ((!half && store->type_id_ != kFloat32) || (half && store->lhs_->obj_id_ != kCast)) return false;
+  auto binary = half ? store->lhs_->lhs_ : store->lhs_;
+  if (binary->obj_id_ != kBinary || binary->type_id_ != kFloat32) return false;
+  const auto type = static_cast<BinaryOp *>(binary)->GetOpType();
+  if (type != kAdd && type != kSub && type != kMul && type != kDiv) return false;
+
+  auto lhs = binary->lhs_, rhs = binary->rhs_;
+  if (lhs->obj_id_ == kViewLoad || lhs->obj_id_ == kBroadcastTo) {
+    if (type != kAdd && type != kMul) return false;
+    std::swap(lhs, rhs);
+  }
+  if (half && (lhs->obj_id_ != kCast || lhs->type_id_ != kFloat32)) return false;
+  auto input = half ? lhs->lhs_ : lhs;
+  auto source = rhs->obj_id_ == kBroadcastTo ? rhs->lhs_ : rhs;
+  if (input->obj_id_ != kLoad || input->type_id_ != store->type_id_ ||
+      source->obj_id_ != kViewLoad || source->type_id_ != kFloat32) return false;
+  // Two loads, a binary op and a store, with optional FP16 casts and broadcast.
+  if (ops.size() != 4u + 2u * half + (source != rhs)) return false;
+
+  auto dense = static_cast<NDLoad *>(input);
+  auto view = static_cast<NDViewLoad *>(source);
+  if (!dense->addr_.gm || !view->addr_.gm || !store->addr_.gm || dense->stride_ || store->stride_ ||
+      dense->offset_bytes_ || view->offset_bytes_ || store->offset_bytes_ ||
+      ((dense->flags_ | view->flags_ | store->flags_) & OBJ_FLAG_PERSISTENT_MASK & ~OBJ_FLAG_EAGER)) return false;
+  const auto &domain = *store->shape_ref_;
+  TransposeLayout layout;
+  if (dense->shape_ref_->size != domain.size || view->shape_ref_->size != domain.size ||
+      !layout.Match(domain.size, view->shape_ref_->data, view->src_stride_ref_->data, domain.data) ||
+      !std::equal(domain.data, domain.data + domain.size, dense->shape_ref_->data)) return false;
+
+  const size_t item_size = ITEM_SIZE[store->type_id_];
+  const auto dst = store->addr_.data, left = dense->addr_.data, right = view->addr_.data;
+  const auto bytes = layout.elements * item_size;
+  auto overlaps = [dst, bytes](uint64_t address, size_t size) {
+    return dst <= address ? address - dst < bytes : dst - address < size;
+  };
+  if ((dst | left) % (TransposeLayout::kLanes * item_size) || right % alignof(float) ||
+      (dst != left && overlaps(left, bytes)) || overlaps(right, view->Size())) return false;
+
+  code.Alloc(sizeof(vTransposeProgram));
+  auto &program = code.GetTranspose();
+  program = {dst, left, right, layout.rows, layout.columns, GetBinaryInsnID(static_cast<BinaryType>(type), kFloat32),
+             half, layout.broadcast};
+  store->addr_.Update(&program.destination);
+  dense->addr_.Update(&program.dense);
+  view->addr_.Update(&program.source);
+  code.data_size_ = sizeof(program);
+  code.target_ = Code::kTargetVec;
+  code.vm_type_ = Code::kVmTranspose;
+  code.threads_ = TransposeLayout::kThreads;
+  code.shared_bytes_ = 0;
+  code.block_dim_ = layout.elements / (layout.rows * TransposeLayout::kColumns);
+  return true;
+}
 
 class PointwiseBuilder {
  public:
@@ -381,7 +456,7 @@ class PointwiseBuilder {
   uint32_t EmitAccess(uint64_t *pc, bool is_store, uint32_t slot, const AccessPlan &plan, NDAccess *access,
                       uint32_t lanes) {
     uint32_t id = is_store ? V_PW_STORE : V_PW_LOAD;
-    if (plan.type != vPwAccess::kAccDense && plan.type != vPwAccess::kAccBroadcastAll && plan.ranges[0] % lanes != 0) {
+    if (!plan.Aligned(*access, lanes)) {
       ASSERT(lanes == 4);
       id = is_store ? V_PW_STORE_UNALIGN : V_PW_LOAD_UNALIGN;
     }
@@ -455,8 +530,13 @@ class PointwiseBuilder {
 };
 }  // namespace gpu
 
-bool VectorKernel::TryEmitPointwise(int64_t live_peak) {
+bool VectorKernel::TryEmitGpuProgram(int64_t live_peak) {
   using namespace gpu;
+  if (BuildTransposed(*this)) {
+    tile_num_ = code_.block_dim_;
+    return true;
+  }
+
   constexpr uint32_t kSettingOff = 0;
   constexpr uint32_t kSettingOn = 1;
   constexpr uint32_t kSettingAuto = 2;
@@ -503,8 +583,10 @@ bool VectorKernel::TryEmitPointwise(int64_t live_peak) {
     return false;
   }
   const auto &dom_nd = dom_->nd_.dims();
+  const auto elements = dom_nd.prod();
+  if (elements > UINT32_MAX) return false;
   uint32_t mem_ops = 0;
-  uint32_t max_lane = 8;
+  uint32_t max_lane = elements % 8 == 0 ? 8 : kPointwiseDefaultLanes;
   for (auto op : static_ops_) {
     if ((op->flags_ & OBJ_FLAG_DEAD) || PointwiseBuilder::NeedSkip(op)) continue;
     auto acc = static_cast<NDAccess *>(op);
@@ -516,18 +598,14 @@ bool VectorKernel::TryEmitPointwise(int64_t live_peak) {
     if (!GetIndex(acc->nd_.dims(), dom_nd, plan)) {
       return false;
     }
-    if (max_lane == 8 && plan.type != vPwAccess::kAccDense && plan.type != vPwAccess::kAccBroadcastAll &&
-        plan.ranges[0] % 8 != 0) {
-      max_lane = 4;
-    }
+    if (max_lane == 8 && !plan.Aligned(*acc, 8)) max_lane = kPointwiseDefaultLanes;
   }
   uint32_t lanes, threads;
   if (setting == kSettingOn) {
     lanes = gpu::kPointwiseDefaultLanes;
     threads = gpu::kPointwiseDefaultThreads;
   } else if (setting == kSettingAuto) {
-    uint32_t thread_lanes = gpu::SelectPwThreadLanes(static_cast<uint64_t>(dom_nd.prod()),
-                                                     static_cast<uint32_t>(objects_.size()), mem_ops, max_lane);
+    uint32_t thread_lanes = gpu::SelectPwThreadLanes(elements, static_cast<uint32_t>(objects_.size()), mem_ops, max_lane);
     lanes = thread_lanes & 0xffull;
     threads = thread_lanes >> 16;
   } else {
@@ -650,7 +728,7 @@ class CodeGenHelper {
     return xbuf;
   }
   uint64_t AllocOutXBuf(NDObject *op) {
-    if (op->obj_id_ == ObjectType::kReduce && (static_cast<ReduceOp *>(op)->RoundTile().size() & 1u)) {
+    if (op->CheckFlag(OBJ_FLAG_STC_ALLOC)) {
       ASSERT(static_xbuf_ + xbuf_size_ <= kernel_.local_mem_size_);
       uint64_t xbuf = static_xbuf_;
       static_xbuf_ += xbuf_size_;
@@ -1652,6 +1730,49 @@ static inline bool LhsInplaceCheck(NDObject *obj) {
   return obj->MetaFlags() & ObjectMeta::kLhsReuse;
 }
 
+#ifdef DVM_ARCH_GPU
+// Pre-tiling estimates the same peak without changing the codegen flags.
+static int64_t AnalyzeGpu(const std::vector<NDObject *> &objects, int *max_type = nullptr) {
+  const bool record = max_type == nullptr;
+  int cur_live = 0, peak_live = 0, static_use = 0;
+  auto last_use = [&](NDObject *in) {
+    if (OP_LIVE(in)) return false;
+    // A reduction may carry its accumulator across tiles. Keep only the
+    // output live across the loop, its per-tile workspace stays reusable.
+    if (in->obj_id_ == kReduce && in->CheckFlag(OBJ_FLAG_WORKSPACE)) {
+      OP_GEN_S(in);
+      if (record) in->flags_ |= OBJ_FLAG_STC_ALLOC;
+      ++static_use;
+      return false;
+    }
+    OP_GEN_D(in);
+    ++cur_live;
+    return true;
+  };
+  for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+    auto op = *it;
+    if (!OP_LIVE(op) && !op->IsStore()) {
+      if (record) op->flags_ |= OBJ_FLAG_DEAD;
+      continue;
+    }
+    if (max_type && op->type_id_ > *max_type) *max_type = op->type_id_;
+    if (op->lhs_ && last_use(op->lhs_) && record) op->flags_ |= OBJ_FLAG_FREE_LHS;
+    if (op->rhs_ && last_use(op->rhs_) && record) op->flags_ |= OBJ_FLAG_FREE_RHS;
+    if (op->flags_ & OBJ_FLAG_XHS) {
+      auto xhs = static_cast<FlexOp *>(op)->xhs_;
+      if (record) xhs->free_mask = 0;
+      for (int i = 0; i < xhs->in_num; ++i) {
+        if (last_use(xhs->data[i]) && record) xhs->free_mask |= (1u << i);
+      }
+    }
+    int ws = op->flags_ & OBJ_FLAG_WORKSPACE ? static_cast<FlexOp *>(op)->ws_num_ : 0;
+    peak_live = std::max(peak_live, cur_live + ws);
+    if (OP_LIVE_D(op)) --cur_live;
+    OP_KILL(op);
+  }
+  return peak_live + static_use;
+}
+#else
 // ExtOut is allocated by its producer. Keep its storage class for the reuse decision.
 static inline void KillResult(NDObject *op) {
   if (op->obj_id_ != kExtOut || static_cast<CustomOp *>(op->lhs_)->ReuseTable() == nullptr) {
@@ -1701,55 +1822,11 @@ static int MatchCustomOutputs(CustomOp *custom, uint64_t &free_inputs) {
   }
   return reused;
 }
+#endif
 
 int64_t VectorKernel::Analyze() {
 #ifdef DVM_ARCH_GPU
-  int cur_live = 0;
-  int peak_live = 0;
-  for (auto it = objects_.rbegin(); it != objects_.rend(); ++it) {
-    auto op = *it;
-    if (!op->xbuf_ && !op->IsStore()) {
-      op->flags_ |= OBJ_FLAG_DEAD;
-      continue;
-    }
-    if (auto lhs = op->lhs_) {
-      if (!OP_LIVE(lhs)) {
-        OP_GEN_D(lhs);
-        op->flags_ |= OBJ_FLAG_FREE_LHS;
-        cur_live++;
-      }
-      if (auto rhs = op->rhs_) {
-        if (!OP_LIVE(rhs)) {
-          OP_GEN_D(rhs);
-          op->flags_ |= OBJ_FLAG_FREE_RHS;
-          cur_live++;
-        }
-        if (op->flags_ & OBJ_FLAG_XHS) {
-          auto xhs = static_cast<FlexOp *>(op)->xhs_;
-          xhs->free_mask = 0;
-          for (int i = 0; i < xhs->in_num; ++i) {
-            if (auto in = xhs->data[i]; !OP_LIVE(in)) {
-              OP_GEN_D(in);
-              xhs->free_mask |= (1u << i);
-              cur_live++;
-            }
-          }
-        }
-      }
-    }
-    int peak = cur_live;
-    if (op->flags_ & OBJ_FLAG_WORKSPACE) {
-      peak += static_cast<FlexOp *>(op)->ws_num_;
-    }
-    if (peak > peak_live) {
-      peak_live = peak;
-    }
-    op->xbuf_ = 0;
-    if (!op->IsStore() && op->obj_id_ != kReduce) {
-      cur_live--;
-    }
-  }
-  return peak_live;
+  return AnalyzeGpu(objects_);
 #else
   constexpr int REUSE_REJECT = -1;
   constexpr int REUSE_READY = 0;
@@ -1977,50 +2054,8 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
     OP_KILL(op);
   }
 #ifdef DVM_ARCH_GPU
-  int cur_live = 0;
-  int peak_live = 0;
   int max_type = 0;
-  for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
-    auto op = *it;
-    if (!op->xbuf_ && !op->IsStore()) {
-      continue;
-    }
-    if (op->type_id_ > max_type) {
-      max_type = op->type_id_;
-    }
-    if (auto lhs = op->lhs_) {
-      if (!OP_LIVE(lhs)) {
-        OP_GEN_D(lhs);
-        cur_live++;
-      }
-      if (auto rhs = op->rhs_) {
-        if (!OP_LIVE(rhs)) {
-          OP_GEN_D(rhs);
-          cur_live++;
-        }
-        if (op->flags_ & OBJ_FLAG_XHS) {
-          auto xhs = static_cast<FlexOp *>(op)->xhs_;
-          for (int i = 0; i < xhs->in_num; ++i) {
-            if (auto in = xhs->data[i]; !OP_LIVE(in)) {
-              OP_GEN_D(in);
-              cur_live++;
-            }
-          }
-        }
-      }
-    }
-    int peak = cur_live;
-    if (op->flags_ & OBJ_FLAG_WORKSPACE) {
-      peak += static_cast<FlexOp *>(op)->ws_num_;
-    }
-    if (peak > peak_live) {
-      peak_live = peak;
-    }
-    OP_KILL(op);
-    if (!op->IsStore() && op->obj_id_ != kReduce) {
-      cur_live--;
-    }
-  }
+  int64_t peak_live = AnalyzeGpu(objects, &max_type);
   int64_t xbuf_mem_size = g_system.LocalMemSize() - g_system.UbWorkspaceSize() - gpu::kGpuXbufReserved;
   return peak_live ? xbuf_mem_size / (ITEM_SIZE[max_type] * peak_live) : xbuf_mem_size;
 #else
@@ -2717,7 +2752,7 @@ uint64_t VKernelS::CodeGen() {
   uint64_t core_limit = g_system.CoreNum();
   int64_t tile_size_limit = TileSizeLimit(live_peak);
   if (likely(tiles_.empty())) {
-    if (TryEmitPointwise(live_peak)) {
+    if (TryEmitGpuProgram(live_peak)) {
       return 0;
     }
     TileUpdate update;

@@ -39,7 +39,7 @@ def test_tensor_alpha_broadcast_and_alias(op, dtype, alpha, left, right):
     with fused():
         pending = rhs * 2
         actual = getattr(target, op)(pending, alpha=alpha)
-    assert torch_dvm.stats()["graph_sizes"] == ({1: 2} if op == "sub_" else {2: 1})
+    assert torch_dvm.stats()["graph_sizes"] == ({1: 1} if op == "sub_" else {2: 1})
     torch.testing.assert_close((actual, pending), (expected, rhs * 2), rtol=0, atol=0)
     if op.endswith("_"):
         assert actual is target and alias._version == version + 1
@@ -67,14 +67,19 @@ def test_scaled_alpha_fuses_without_intermediate_overflow(op, rhs):
     actual, expected = run_eager_and_fused(run)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     assert torch.isfinite(actual).all()
-    assert torch_dvm.stats()["emitted"] == (2 if rhs == "tensor" else 1)
+    if rhs == "tensor":
+        expected_emitted = 1 if op == "sub_" else 2
+    else:
+        expected_emitted = 0 if op.endswith("_") else 1
+    assert torch_dvm.stats()["emitted"] == expected_emitted
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("op,dtype,alpha", [("sub", torch.float16, 1), ("add_", torch.bfloat16, 1.0003)])
 def test_scalar_alpha_preserves_opmath_precision(op, dtype, alpha):
     x = torch.tensor([-1. if op.startswith("add") else 1.], device="cuda", dtype=dtype)
-    check_fusion(lambda: getattr(torch.ops.aten, op).Scalar(x.clone(), 1.0003, alpha), graphs={1: 1})
+    check_fusion(lambda: getattr(torch.ops.aten, op).Scalar(x.clone(), 1.0003, alpha),
+                 graphs={} if op.endswith("_") else {1: 1})
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
@@ -113,7 +118,7 @@ def test_int32_alpha_stays_integer(op, alpha):
     x = torch.tensor([1, -2, 16777217, 2147483647], device="cuda", dtype=torch.int32)
     y = torch.tensor([1, 2, 3, -1], device="cuda", dtype=torch.int32)
     stats = check_fusion(lambda: getattr(x.clone(), op)(y * y, alpha=alpha))
-    assert stats["emitted"] == 2
+    assert stats["emitted"] == (1 if op == "sub_" else 2)
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
@@ -219,7 +224,7 @@ def test_scaled_sub_inplace_obeys_tensor_overlap():
         value = base.clone()
         return value.sub_(value, alpha=0.25)
 
-    check_fusion(same_tensor, graphs={1: 1})
+    check_fusion(same_tensor, graphs={})
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='twocard', essential_mark='essential')

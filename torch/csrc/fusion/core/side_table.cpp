@@ -19,7 +19,8 @@ namespace dvm_torch {
 namespace {
 
 bool Matches(const at::Tensor &t, const TensorEntry &e) {
-  return t.storage_offset() == e.offset && t.scalar_type() == e.dtype && t.sizes() == at::IntArrayRef(e.shape);
+  return t.storage_offset() == e.offset && t.scalar_type() == e.dtype && t.sizes() == at::IntArrayRef(e.shape) &&
+         (e.strides ? t.strides() == at::IntArrayRef(e.strides->data, e.strides->size) : t.is_contiguous());
 }
 
 }  // namespace

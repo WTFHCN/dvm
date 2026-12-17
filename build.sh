@@ -129,12 +129,15 @@ stage_libraries() {
 }
 
 build_wheel() {
+  local verbosity=--quiet
   if [[ $1 == torch_dvm ]]; then
     echo "[wheel] torch_dvm CUDA $DVM_WHEEL_CUDA ($CUDA_ARCH)"
+    verbosity=--verbose
+    local -x NINJA_STATUS="${NINJA_STATUS-[%f/%t %p] }"
   else
     echo "[wheel] $1"
   fi
-  "$PYTHON" -m pip wheel "./packages/$1" --no-build-isolation --no-deps --quiet --wheel-dir "$wheel_stage"
+  "$PYTHON" -m pip wheel "./packages/$1" --no-build-isolation --no-deps "$verbosity" --wheel-dir "$wheel_stage"
 }
 
 case "$mode" in

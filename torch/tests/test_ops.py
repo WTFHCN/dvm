@@ -48,6 +48,74 @@ def test_binary_broadcast(op, shapes, dtype):
 
 
 @arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("op,alpha", [("add", 1), ("add", .375), ("mul", None)])
+@pytest.mark.parametrize("left_dtype", [torch.float16, torch.float32])
+def test_mixed_binary_and_cast(op, alpha, left_dtype):
+    right_dtype = torch.float32 if left_dtype == torch.float16 else torch.float16
+    a = torch.randn(5, 1, device="cuda", dtype=left_dtype)
+    b = torch.randn(1, 17, device="cuda", dtype=right_dtype)
+
+    def run():
+        left = a * .5
+        value = torch.add(left, b, alpha=alpha) if op == "add" else left * b
+        rounded = value.half()
+        return left, value, rounded, rounded.float()
+
+    check_fusion(run, graphs={4: 1})
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_mixed_binary_scalar_promotion_and_inplace():
+    half = torch.randn(17, device="cuda", dtype=torch.float16)
+    scalar = torch.tensor(.123456, device="cuda")
+    single = torch.randn_like(half, dtype=torch.float32)
+
+    def run():
+        target = half.clone()
+        target.add_(single * .5)
+        return target, (half * .5) + scalar, scalar * half
+
+    check_fusion(run, graphs={1: 2})
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_mixed_binary_promotion_limits():
+    half = torch.randn(17, device="cuda", dtype=torch.float16)
+    single = torch.tensor([.123456], device="cuda", dtype=torch.float32)
+    check_fusion(torch.mul, half, single, graphs={1: 1})
+    check_fusion(torch.mul, half, single[0], graphs={})
+    check_fusion(torch.mul, half[:0], single, graphs={})
+    check_fusion(torch.mul, half, single.bfloat16(), graphs={})
+    check_fusion(torch.sub, half, single, graphs={})
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_mixed_binary_cast_backward():
+    x = torch.randn(3, 17, device="cuda", dtype=torch.float16, requires_grad=True)
+    y = torch.randn(3, 17, device="cuda", requires_grad=True)
+    grad = torch.randn_like(x)
+
+    def run():
+        z = ((x * .5 + y) * x).half()
+        return z, *torch.autograd.grad(z, (x, y), grad)
+
+    check_fusion(run)
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_cast_rounding_and_producer_gate():
+    x = torch.tensor([-0., 2.**-25, 2.**-24, 1. + 2.**-11, 1. + 3 * 2.**-11, 65520.], device="cuda")
+    check_fusion(lambda: x.half(), graphs={})
+
+    def run():
+        rounded = (x * 1.).half()
+        return rounded, rounded.float()
+
+    check_fusion(run, graphs={3: 1})
+    check_fusion(run, graphs={1: 1}, disable_ops="_to_copy")
+
+
+@arg_mark(plat_marks=['platform_gpu'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("op,dtype", [("maximum", torch.float16), ("minimum", torch.bfloat16),
                                       ("minimum", torch.float32), ("maximum", torch.int32)])
 def test_minmax(op, dtype):
@@ -112,7 +180,7 @@ def test_power_of_two_division(dtype, divisor, inplace):
     alias = target.detach()
     with fused():
         actual = target.div_(divisor) if inplace else target / divisor
-    assert torch_dvm.stats()["emitted"] == 1
+    assert torch_dvm.stats()["emitted"] == (0 if inplace else 1)
     assert_signed_close(actual, expected)
     if inplace:
         assert actual is target
