@@ -828,6 +828,17 @@ VfFusionOp::VfFusionOp(const VfPartition &partition, uint64_t func_id)
   if (output_count_ > 1) {
     SetXOut(&xout_data_);
   }
+
+  // VF inputs and outputs share the same shape. Each chunk loads all inputs
+  // before storing, so equal or narrower stores cannot overwrite unread data.
+  for (size_t i = 0; i < output_count_; ++i) {
+    const auto out_size = ITEM_SIZE[partition.outputs[i]->type_id_];
+    for (size_t j = 0; j < input_count_; ++j) {
+      if (ITEM_SIZE[partition.inputs[j]->type_id_] >= out_size) {
+        reuse_data_[i].input_mask |= 1ull << j;
+      }
+    }
+  }
   SetReuseTable(reuse_data_);
 }
 
@@ -861,20 +872,6 @@ void VfFusionOp::Normalize(std::vector<NDObject *> &) {
     output->type_id_ = xout_types_[i];
     output->shape_ref_ = &shape_;
     output->nd_ = nd_;
-  }
-
-  // Each chunk loads all inputs before storing. Equal or narrower stores
-  // stay within the elements already read, including the last partial chunk.
-  for (size_t i = 0; i < output_count_; ++i) {
-    auto out_size = ITEM_SIZE[Output(i)->type_id_];
-    uint64_t mask = 0;
-    for (size_t j = 0; j < input_count_; ++j) {
-      auto input = Input(j);
-      if (ITEM_SIZE[input->type_id_] >= out_size && input->nd_.dims() == nd_.dims()) {
-        mask |= 1ull << j;
-      }
-    }
-    reuse_data_[i].input_mask = mask;
   }
 }
 
