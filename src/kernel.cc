@@ -20,6 +20,7 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <utility>
 #include "kernel.h"
 #include "schedule.h"
 #include "xkernel.h"
@@ -1782,18 +1783,13 @@ static inline void KillResult(NDObject *op) {
 
 // Prefer the smallest eligible input so wider inputs remain available to later outputs.
 static int SelectReuseInput(CustomOp *op, uint64_t candidates) {
-  int best = -1;
-  auto best_size = std::numeric_limits<uint64_t>::max();
+  std::pair<uint64_t, int> best{std::numeric_limits<uint64_t>::max(), -1};
   while (candidates) {
-    int index = __builtin_ctzll(candidates);
-    auto size = ITEM_SIZE[op->Input(index)->type_id_];
-    if (size < best_size) {
-      best = index;
-      best_size = size;
-    }
+    const int index = __builtin_ctzll(candidates);
+    best = std::min(best, {ITEM_SIZE[op->Input(index)->type_id_], index});
     candidates &= candidates - 1;
   }
-  return best;
+  return best.second;
 }
 
 // Bits 0 and 1 of free_inputs are lhs and rhs, followed by xhs.
