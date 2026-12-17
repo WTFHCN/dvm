@@ -1780,6 +1780,22 @@ static inline void KillResult(NDObject *op) {
   }
 }
 
+// Prefer the smallest eligible input so wider inputs remain available to later outputs.
+static int SelectReuseInput(CustomOp *op, uint64_t candidates) {
+  int best = -1;
+  auto best_size = std::numeric_limits<uint64_t>::max();
+  while (candidates) {
+    int index = __builtin_ctzll(candidates);
+    auto size = ITEM_SIZE[op->Input(index)->type_id_];
+    if (size < best_size) {
+      best = index;
+      best_size = size;
+    }
+    candidates &= candidates - 1;
+  }
+  return best;
+}
+
 // Bits 0 and 1 of free_inputs are lhs and rhs, followed by xhs.
 // A matched input backs its output, so count the buffer only once at the peak.
 template <bool record>
@@ -1788,8 +1804,7 @@ static int MatchCustomOutputs(CustomOp *custom, uint64_t &free_inputs) {
   auto table = custom->ReuseTable();
   for (size_t i = 0; i < custom->OutputCount(); ++i) {
     auto out = custom->Output(i);
-    const uint64_t candidates = table[i].input_mask & free_inputs;
-    const int input = OP_LIVE_D(out) && candidates ? __builtin_ctzll(candidates) : -1;
+    int input = OP_LIVE_D(out) ? SelectReuseInput(custom, table[i].input_mask & free_inputs) : -1;
     if (input >= 0) {
       free_inputs &= ~(1ull << input);
       ++reused;
