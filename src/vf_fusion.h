@@ -154,6 +154,24 @@ class VfFusionOp final : public CustomOp {
  public:
   VfFusionOp(const VfPartition &partition, uint64_t func_id);
 
+  NDObject *Input(size_t i) const { return i == 0 ? lhs_ : i == 1 ? rhs_ : xhs_->data[i - 2]; }
+  NDObject *Output(size_t i) { return i == 0 ? static_cast<NDObject *>(this) : xout_->data[i - 1]; }
+  size_t InputCount() const { return input_count_; }
+  size_t OutputCount() const { return output_count_; }
+
+  NDObject *ReuseInput(size_t i) const {
+    int input = reuse_inputs_[i];
+    return input < 0 ? nullptr : Input(input);
+  }
+  void SetReuseInput(size_t i, int input) {
+    reuse_inputs_[i] = input;
+    if (input >= 0) {
+      auto out = Output(i);
+      out->reuse_dep_ = 0;
+      Input(input)->reuse_dep_ = out->index_;
+    }
+  }
+
   void Normalize(std::vector<NDObject *> &) override;
   void TileCollect(TileInfo &info) override;
   uint64_t EmitEx(uint64_t *payload) override;
@@ -166,6 +184,8 @@ class VfFusionOp final : public CustomOp {
   XhsN<kMaxVfExtraInputs> xhs_data_;
   VfXOutN<kMaxVfExtraOutputs> xout_data_;
   std::array<DataType, kMaxVfExtraOutputs> xout_types_{};
+  // Filled by Analyze for each tiling. A negative index requests a fresh buffer.
+  std::array<int8_t, kMaxVfExtraOutputs + 1> reuse_inputs_{};
 };
 
 using VfValueNames = std::unordered_map<NDObject *, std::string>;

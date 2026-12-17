@@ -807,6 +807,7 @@ VfFusionOp::VfFusionOp(const VfPartition &partition, uint64_t func_id)
       xout_data_(this, output_count_ - 1) {
   ASSERT(input_count_ > 0 && output_count_ > 0);
   ASSERT(input_count_ + output_count_ <= VfFusionLimits::kMaxIO);
+  flags_ |= OBJ_FLAG_VF_FUSION;
   func_id_ = func_id;
   shape_ = *partition.outputs.front()->shape_ref_;
   if (input_count_ > 2) {
@@ -833,23 +834,18 @@ VfFusionOp::VfFusionOp(const VfPartition &partition, uint64_t func_id)
 NDObject *VfFusionOp::Clone(CloneHelper &h) {
   VfPartition partition;
   partition.inputs.reserve(input_count_);
-  partition.inputs.push_back(h.GetClone(lhs_));
-  if (input_count_ > 1) {
-    partition.inputs.push_back(h.GetClone(rhs_));
-  }
-  for (size_t i = 2; i < input_count_; ++i) {
-    partition.inputs.push_back(h.GetClone(xhs_data_.data[i - 2]));
+  for (size_t i = 0; i < input_count_; ++i) {
+    partition.inputs.push_back(h.GetClone(Input(i)));
   }
 
   partition.outputs.reserve(output_count_);
-  partition.outputs.push_back(this);
-  for (int i = 0; i < xout_data_.out_num; ++i) {
-    partition.outputs.push_back(xout_data_.data[i]);
+  for (size_t i = 0; i < output_count_; ++i) {
+    partition.outputs.push_back(Output(i));
   }
 
   auto *clone = new VfFusionOp(partition, func_id_);
-  for (int i = 0; i < xout_data_.out_num; ++i) {
-    h.SetClone(xout_data_.data[i], clone->xout_data_.data[i]);
+  for (size_t i = 1; i < output_count_; ++i) {
+    h.SetClone(Output(i), clone->Output(i));
   }
   return clone;
 }
@@ -874,11 +870,10 @@ uint64_t VfFusionOp::EmitEx(uint64_t *payload) {
   std::array<uint64_t, kMaxPayloadWords * kPayloadSlotsPerWord> values{};
   size_t field = 0;
   for (size_t i = 0; i < input_count_; ++i) {
-    values[field++] = i == 0 ? lhs_->xbuf_ : i == 1 ? rhs_->xbuf_ : xhs_->data[i - 2]->xbuf_;
+    values[field++] = Input(i)->xbuf_;
   }
-  values[field++] = xbuf_;
-  for (int i = 0; i < xout_data_.out_num; ++i) {
-    values[field++] = xout_data_.data[i]->xbuf_;
+  for (size_t i = 0; i < output_count_; ++i) {
+    values[field++] = Output(i)->xbuf_;
   }
   values[field++] = nd_.stride_back();
   ASSERT(field == payload_.field_count);

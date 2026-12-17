@@ -23,6 +23,7 @@
 #include "kernel.h"
 #include "schedule.h"
 #include "xkernel.h"
+#include "vf_fusion.h"
 #include "msprof.h"
 
 namespace dvm {
@@ -938,20 +939,22 @@ class CodeGenHelper {
 
   int CustomOpGen(CustomOp *op) {
     uint32_t dead_mask = 0;
+    NDObject *last_anti = nullptr;
     if (auto xout = op->xout_; xout != nullptr) {
       for (int i = 0; i < xout->out_num; ++i) {
-        auto item = xout->data[i];
-        if (item->flags_ & OBJ_FLAG_STC_ALLOC) {
-          AllocStaticXBuf(item);
-        } else {
-          AllocDynXBuf(item->xbuf_); // TODO: anti depend
-          if (item->flags_ & OBJ_FLAG_DEAD) {
-            dead_mask |= 1u << i;
-          }
+        auto anti = AllocOutXBuf(op, i + 1);
+        if (anti && (!last_anti || anti->index_ > last_anti->index_)) {
+          last_anti = anti;
+        }
+        if (xout->data[i]->CheckFlag(OBJ_FLAG_DEAD)) {
+          dead_mask |= 1u << i;
         }
       }
     }
     int size = GenFlexOpCommon(op);
+    if (last_anti) {
+      SimdBarrier(last_anti, op);
+    }
     if (dead_mask) {
       while (dead_mask) {
         auto idx = 31 - __builtin_clz(dead_mask);
@@ -1031,17 +1034,22 @@ class CodeGenHelper {
     ASSERT(static_xbuf_ <= dyn_xbuf_ + xbuf_size_);
   }
 
-  NDObject *AllocOutXBuf(NDObject *obj) {
+  NDObject *AllocOutXBuf(NDObject *op, size_t output_index = 0) {
+    auto obj = output_index == 0 ? op : static_cast<CustomOp *>(op)->xout_->data[output_index - 1];
     if (obj->flags_ & OBJ_FLAG_STC_ALLOC) {
       AllocStaticXBuf(obj);
       return nullptr;
     }
-    if (obj->flags_ & OBJ_FLAG_REUSE_LHS) {
-      obj->xbuf_ = obj->lhs_->xbuf_;
-      return obj->reuse_dep_ ? kernel_.objects_[obj->reuse_dep_] : nullptr;
+    NDObject *reuse = nullptr;
+    if (op->CheckFlag(OBJ_FLAG_VF_FUSION)) {
+      reuse = static_cast<pass::VfFusionOp *>(op)->ReuseInput(output_index);
+    } else if (obj->flags_ & OBJ_FLAG_REUSE_LHS) {
+      reuse = obj->lhs_;
+    } else if (obj->flags_ & OBJ_FLAG_REUSE_RHS) {
+      reuse = obj->rhs_;
     }
-    if (obj->flags_ & OBJ_FLAG_REUSE_RHS) {
-      obj->xbuf_ = obj->rhs_->xbuf_;
+    if (reuse) {
+      obj->xbuf_ = reuse->xbuf_;
       return obj->reuse_dep_ ? kernel_.objects_[obj->reuse_dep_] : nullptr;
     }
     return AllocDynXBuf(obj->xbuf_);
@@ -1640,6 +1648,77 @@ static inline bool LhsInplaceCheck(NDObject *obj) {
   return obj->MetaFlags() & ObjectMeta::kLhsReuse;
 }
 
+// ExtOut is allocated by its producer. Keep its storage class until we visit the VF.
+static inline void KillResult(NDObject *op) {
+  if (op->obj_id_ != kExtOut || !op->lhs_->CheckFlag(OBJ_FLAG_VF_FUSION)) {
+    OP_KILL(op);
+  }
+}
+
+// Each VF chunk loads all inputs before storing. Equal or narrower stores
+// cannot overwrite unread elements. Prefer the smallest fit for multi-output VFs.
+static int FindVfReuseInput(pass::VfFusionOp *vf, NDObject *out, uint32_t candidates) {
+  const auto out_size = ITEM_SIZE[out->type_id_];
+  auto best_size = std::numeric_limits<uint64_t>::max();
+  int best = -1;
+  while (candidates) {
+    int index = __builtin_ctz(candidates);
+    auto in = vf->Input(index);
+    const auto in_size = ITEM_SIZE[in->type_id_];
+    if (in_size >= out_size && in_size < best_size && in->nd_.dims() == out->nd_.dims()) {
+      if (in_size == out_size) {
+        return index;
+      }
+      best = index;
+      best_size = in_size;
+    }
+    candidates &= candidates - 1;
+  }
+  return best;
+}
+
+template <bool record, typename LastUse>
+static void AnalyzeVf(pass::VfFusionOp *vf, LastUse last_use, int &cur_live, int &live_peak) {
+  // Walk backwards to the inputs, then count all outputs at the VF together.
+  cur_live -= OP_LIVE_D(vf);
+  uint32_t available = 0;
+  for (size_t i = 0; i < vf->InputCount(); ++i) {
+    if (last_use(vf, vf->Input(i))) {
+      available |= 1u << i;
+      ++cur_live;
+    }
+  }
+
+  int peak = cur_live;
+  for (size_t i = 0; i < vf->OutputCount(); ++i) {
+    auto out = vf->Output(i);
+    int input = OP_LIVE_D(out) ? FindVfReuseInput(vf, out, available) : -1;
+    if (input >= 0) {
+      available &= ~(1u << input);
+    } else if (!OP_LIVE_S(out)) {
+      // Even an unused ExtOut needs a destination for the VF store.
+      ++peak;
+    }
+    if constexpr (record) {
+      vf->SetReuseInput(i, input);
+    }
+    OP_KILL(out);
+  }
+  live_peak = std::max(live_peak, peak);
+
+  if constexpr (record) {
+    if (available & 1u) {
+      vf->flags_ |= OBJ_FLAG_FREE_LHS;
+    }
+    if (available & 2u) {
+      vf->flags_ |= OBJ_FLAG_FREE_RHS;
+    }
+    if (vf->xhs_) {
+      vf->xhs_->free_mask = available >> 2;
+    }
+  }
+}
+
 int64_t VectorKernel::Analyze() {
 #ifdef DVM_ARCH_GPU
   int cur_live = 0;
@@ -1724,6 +1803,10 @@ int64_t VectorKernel::Analyze() {
     if (op->IsSimd()) {
       if (!OP_LIVE(op)) {
         op->flags_ |= OBJ_FLAG_DEAD;
+        continue;
+      }
+      if (op->CheckFlag(OBJ_FLAG_VF_FUSION)) {
+        AnalyzeVf<true>(static_cast<pass::VfFusionOp *>(op), LivenessEnd, cur_live, live_peak);
         continue;
       }
       int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;
@@ -1818,7 +1901,7 @@ int64_t VectorKernel::Analyze() {
       if (reuse_flag == REUSE_READY) {
         cur_live--;
       }
-      OP_KILL(op);
+      KillResult(op);
     } else if (op->IsLoad()) {
       if (!OP_LIVE(op)) {
         op->flags_ |= OBJ_FLAG_DEAD;
@@ -1983,6 +2066,10 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
     if (!OP_LIVE(op)) {
       continue;
     }
+    if (op->CheckFlag(OBJ_FLAG_VF_FUSION)) {
+      AnalyzeVf<false>(static_cast<pass::VfFusionOp *>(op), LivenessEnd, cur_live, live_peak);
+      continue;
+    }
     int reuse_flag = OP_LIVE_D(op) ? REUSE_READY : REUSE_REJECT;
     if (!(op->flags_ & (OBJ_FLAG_WORKSPACE | OBJ_FLAG_XHS | OBJ_FLAG_XOUT))) {
       if (auto kill = op->lhs_; kill && LivenessEnd(op, kill)) {
@@ -2047,7 +2134,7 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
     if (reuse_flag == REUSE_READY) {
       cur_live--;
     }
-    OP_KILL(op);
+    KillResult(op);
   }
   int64_t code_reserved = (objects.size() * V_INSN_SIZE_MAX + 1023ul) & ~511ul;  // 512B align
   int64_t xbuf_mem_size = g_system.LocalMemSize() - g_system.UbWorkspaceSize() - code_reserved;
