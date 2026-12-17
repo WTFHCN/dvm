@@ -433,7 +433,6 @@ class VectorKernel;
 #define OBJ_FLAG_EAGER (8u << 16)
 #define OBJ_FLAG_STAGE_IO (16u << 16)
 
-#define OBJ_FLAG_CUSTOM_REUSE (1u << 21)
 #define OBJ_FLAG_CAST_NOLOSS (1u << 31)
 #define OBJ_FLAG_FLEX_INPL_WS (1u << 31)
 #define OBJ_FLAG_STORE_TEMP (1u << 31)
@@ -1511,13 +1510,10 @@ class DVM_EXPORT CustomOp : public FlexOp {
       return;
     }
     reuse_table_ = table;
-    SetFlag(OBJ_FLAG_CUSTOM_REUSE);
   }
-  // Older Custom extensions have no table member. Check registration before reading it.
-  ReuseEntry *ReuseTable() const { return CheckFlag(OBJ_FLAG_CUSTOM_REUSE) ? reuse_table_ : nullptr; }
+  ReuseEntry *ReuseTable() const { return reuse_table_; }
   NDObject *ReuseInput(size_t i) const {
-    auto table = ReuseTable();
-    int input = table ? table[i].selected : -1;
+    int input = reuse_table_ ? reuse_table_[i].selected : -1;
     return input < 0 ? nullptr : Input(input);
   }
 
@@ -1527,8 +1523,6 @@ class DVM_EXPORT CustomOp : public FlexOp {
   NDSpaceData ndd_;
   ShapeWithRef shape_;
   uint64_t func_id_{0};
-
- private:
   ReuseEntry *reuse_table_{nullptr};
 };
 
