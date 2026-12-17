@@ -1893,7 +1893,6 @@ int64_t VectorKernel::Analyze() {
         auto flex = static_cast<FlexOp *>(op);
         int ws_num = flex->ws_num_;
         uint64_t free_inputs = 0;
-        const bool inplace_ws = !custom_reuse && (op->flags_ & OBJ_FLAG_FLEX_INPL_WS);
         if (auto kill = op->lhs_; kill && LivenessEnd(op, kill)) {
           if (reuse_flag == REUSE_READY && LhsInplaceCheck(op)) {
             op->flags_ |= OBJ_FLAG_REUSE_LHS;
@@ -1901,7 +1900,7 @@ int64_t VectorKernel::Analyze() {
             op->reuse_dep_ = 0;
             kill->reuse_dep_ = op->index_;
           } else {
-            if (inplace_ws) {
+            if (op->flags_ & OBJ_FLAG_FLEX_INPL_WS) {
               op->flags_ |= OBJ_FLAG_FLEX_REUSE_WS;
               op->reuse_dep_ = 0;
               op->lhs_->reuse_dep_ = op->index_;
@@ -1920,7 +1919,7 @@ int64_t VectorKernel::Analyze() {
             op->reuse_dep_ = 0;
             kill->reuse_dep_ = op->index_;
           } else {
-            if (inplace_ws && !(op->flags_ & OBJ_FLAG_FLEX_REUSE_WS)) {
+            if ((op->flags_ & (OBJ_FLAG_FLEX_INPL_WS | OBJ_FLAG_FLEX_REUSE_WS)) == OBJ_FLAG_FLEX_INPL_WS) {
               op->flags_ |= OBJ_FLAG_FLEX_REUSE_WS;
               op->reuse_dep_ = 0;
               op->lhs_->reuse_dep_ = op->index_;
@@ -2109,12 +2108,11 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
       auto flex = static_cast<FlexOp *>(op);
       int ws_num = flex->ws_num_;
       uint64_t free_inputs = 0;
-      const bool inplace_ws = !custom_reuse && (op->flags_ & OBJ_FLAG_FLEX_INPL_WS);
       if (auto kill = op->lhs_; kill && LivenessEnd(op, kill)) {
         if (reuse_flag == REUSE_READY && LhsInplaceCheck(op)) {
           reuse_flag = REUSE_SUCC;
         } else {
-          if (inplace_ws) {
+          if (op->flags_ & OBJ_FLAG_FLEX_INPL_WS) {
             ws_num--;
           } else {
             free_inputs |= OBJ_FLAG_FREE_LHS;
@@ -2126,7 +2124,7 @@ int64_t VectorKernel::PreTileSizeLimit(const std::vector<NDObject *> &objects) {
         if (reuse_flag == REUSE_READY && RhsInplaceCheck(op)) {
           reuse_flag = REUSE_SUCC;
         } else {
-          if (inplace_ws && !(op->flags_ & OBJ_FLAG_FLEX_REUSE_WS)) {
+          if ((op->flags_ & (OBJ_FLAG_FLEX_INPL_WS | OBJ_FLAG_FLEX_REUSE_WS)) == OBJ_FLAG_FLEX_INPL_WS) {
             ws_num--;
           } else {
             free_inputs |= OBJ_FLAG_FREE_RHS;
