@@ -902,7 +902,7 @@ class CodeGenHelper {
   int GenFlexOpCommon(FlexOp *op) {
     int anti_num = 0;
     NDObject *anti_ops[FlexOp::kWsMax + 1];
-    auto anti = AllocOutXBuf(op);
+    auto anti = op->obj_id_ == kCustom ? AllocCustomBuf(static_cast<CustomOp *>(op), 0) : AllocOutXBuf(op);
     if (anti) anti_ops[anti_num++] = anti;
     ASSERT(op->ws_num_ <= 2);
     if (op->ws_num_ > 0) {
@@ -941,7 +941,7 @@ class CodeGenHelper {
     NDObject *last_anti = nullptr;
     if (auto xout = op->xout_; xout != nullptr) {
       for (int i = 0; i < xout->out_num; ++i) {
-        auto anti = AllocOutXBuf(op, i + 1);
+        auto anti = AllocCustomBuf(op, i + 1);
         if (anti && (!last_anti || anti->index_ > last_anti->index_)) {
           last_anti = anti;
         }
@@ -1033,26 +1033,30 @@ class CodeGenHelper {
     ASSERT(static_xbuf_ <= dyn_xbuf_ + xbuf_size_);
   }
 
-  NDObject *AllocOutXBuf(NDObject *op, size_t output_index = 0) {
-    auto custom = op->obj_id_ == kCustom ? static_cast<CustomOp *>(op) : nullptr;
-    auto obj = custom ? custom->Output(output_index) : op;
+  NDObject *AllocOutXBuf(NDObject *obj) {
     if (obj->flags_ & OBJ_FLAG_STC_ALLOC) {
       AllocStaticXBuf(obj);
       return nullptr;
     }
-    NDObject *reuse = nullptr;
-    if (custom) {
-      reuse = custom->ReuseInput(output_index);
-    } else if (obj->flags_ & OBJ_FLAG_REUSE_LHS) {
-      reuse = obj->lhs_;
-    } else if (obj->flags_ & OBJ_FLAG_REUSE_RHS) {
-      reuse = obj->rhs_;
+    if (obj->flags_ & OBJ_FLAG_REUSE_LHS) {
+      obj->xbuf_ = obj->lhs_->xbuf_;
+      return obj->reuse_dep_ ? kernel_.objects_[obj->reuse_dep_] : nullptr;
     }
-    if (reuse) {
-      obj->xbuf_ = reuse->xbuf_;
+    if (obj->flags_ & OBJ_FLAG_REUSE_RHS) {
+      obj->xbuf_ = obj->rhs_->xbuf_;
       return obj->reuse_dep_ ? kernel_.objects_[obj->reuse_dep_] : nullptr;
     }
     return AllocDynXBuf(obj->xbuf_);
+  }
+
+  NDObject *AllocCustomBuf(CustomOp *op, size_t output_index) {
+    auto out = op->Output(output_index);
+    auto input = op->ReuseInput(output_index);
+    if (!input || out->CheckFlag(OBJ_FLAG_STC_ALLOC)) {
+      return AllocOutXBuf(out);
+    }
+    out->xbuf_ = input->xbuf_;
+    return out->reuse_dep_ ? kernel_.objects_[out->reuse_dep_] : nullptr;
   }
 
   inline void SimdBarrier(NDObject *from, NDObject *to) {
