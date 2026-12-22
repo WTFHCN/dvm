@@ -406,6 +406,7 @@ class VKernelS : public VectorKernel {
   };
   std::vector<DimTile> tiles_;
   std::vector<NDObject *> adopt_ops_;
+  GraphTracker broadcast_tracker_;
 };
 
 class VKernelD : public VKernelS {  // TODO: remove VKernelD

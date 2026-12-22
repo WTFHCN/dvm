@@ -175,7 +175,7 @@ void BasicBlock::Export(std::vector<NDObject *> &objects) {
   }
 }
 
-NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
+NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object, bool owned) {
   if (pos == object) {
     return object;
   }
@@ -183,8 +183,7 @@ NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
   object->index_ = capacity_++;
   SetHead(object, -1);
   AddInputs(object);
-  // object should be deleted by owner
-  news_.push_back(object);
+  if (owned) news_.push_back(object);
   return object;
 }
 
@@ -621,6 +620,16 @@ void DeadCodeEliminate(BasicBlock &bb) {
   }
 }
 
+void FoldScalarBroadcast(BasicBlock &bb) {
+  for (auto op : bb) {
+    if (op->obj_id_ != kBroadcastTo || op->lhs_->obj_id_ != kBroadcastS) continue;
+    auto fill = static_cast<BroadcastOp *>(op)->FoldScalar();
+    bb.Insert(op, fill, /*owned=*/false);
+    bb.ReplaceAllUses(op, fill);
+    bb.Erase(op);
+  }
+}
+
 namespace {
 struct VisitState {
   uint32_t cnt{0};
@@ -850,6 +859,7 @@ PassOptimizer *CreateOptimizer(AiCoreArch arch) {
 class PassOptimizerC220 : public PassOptimizer {
  public:
   void RunPass(BasicBlock &bb, bool dyn_shape) override {
+    if (!dyn_shape) FoldScalarBroadcast(bb);
     DeadCodeEliminate(bb);
     if (!dyn_shape) {
       EliminateReshape(bb);
@@ -866,6 +876,7 @@ class PassOptimizerC220 : public PassOptimizer {
 class PassOptimizerC310 : public PassOptimizer {
  public:
   void RunPass(BasicBlock &bb, bool dyn_shape) override {
+    if (!dyn_shape) FoldScalarBroadcast(bb);
     DeadCodeEliminate(bb);
     if (!dyn_shape) {
       EliminateReshape(bb);

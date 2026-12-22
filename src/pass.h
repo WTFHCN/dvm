@@ -136,7 +136,7 @@ class BasicBlock : public ObjectList {
   inline size_t size() const { return size_; }
   inline size_t capacity() const { return capacity_; }
 
-  NDObject *Insert(NDObject *pos, NDObject *object);
+  NDObject *Insert(NDObject *pos, NDObject *object, bool owned = true);
   void Erase(NDObject *object);
   void RemoveEdge(NDObject *pred, NDObject *user);
   NDObject *Move(NDObject *pos, NDObject *object);
@@ -327,6 +327,8 @@ void InsertRemovePad(BasicBlock &block);
 void VectorDoubleBuffer(BasicBlock &block);
 
 void DeadCodeEliminate(BasicBlock &bb);
+
+void FoldScalarBroadcast(BasicBlock &bb);
 
 void EliminateDiamondView(BasicBlock &bb);
 

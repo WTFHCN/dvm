@@ -2818,6 +2818,21 @@ NDObject *SelectOp::Clone(CloneHelper &h) {
 
 void SelectOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Select"; }
 
+NDObject *BroadcastOp::FoldScalar() {
+  if (!folded_) {
+    if (type_id_ == kInt64) {
+      folded_ = new BroadcastInt64ScalarOp(0, shape_ref_);
+    } else {
+      folded_ = new BroadcastScalarOp(0, shape_ref_, type_id_);
+    }
+  }
+  // Normalize has resolved both ScalarRef values and inherited (-1) dimensions.
+  static_cast<BroadcastScalarOp *>(folded_)->CopyScalar(*static_cast<BroadcastScalarOp *>(lhs_));
+  folded_->Ndd()->Reset(nd_.dims());
+  folded_->lhs_ = lhs_->lhs_;  // Preserve the dummy load for a fill-only kernel.
+  return folded_;
+}
+
 void BroadcastOp::Normalize(std::vector<NDObject *> &run_ops) {
   auto dims = dst_shape_ref_->size;
   ndd_.Reset(dims);
@@ -2939,7 +2954,10 @@ uint64_t BroadcastOp::Emit(VectorKernel &k) {
 void BroadcastOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Broadcast"; }
 
 NDObject *BroadcastOp::Clone(CloneHelper &h) {
-  return new BroadcastOp(h.GetClone(lhs_), h.GetClone(dst_shape_ref_));
+  auto clone = new BroadcastOp(h.GetClone(lhs_), h.GetClone(dst_shape_ref_));
+  // Users in a compiled graph can point to the cached fill instead of this broadcast.
+  if (folded_) h.SetClone(folded_, clone);
+  return clone;
 }
 
 void BroadcastOp::TileCollect(NDObject *op, TileInfo &info) {
