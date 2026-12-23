@@ -154,55 +154,17 @@ def test_broadcast_s():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize("dynamic", [False, True])
-def test_fold_full_select(dynamic):
-    t = Tester("vector:dyn" if dynamic else "vector", use_pass_opt=True)
+def test_fold_scalar_broadcast_single_user():
+    t = Tester("vector", use_pass_opt=True)
     data = np.arange(-51, 51, dtype=np.float32).reshape(6, 17)
     cond = t.greater(t.load(data), 0.0)
-    a = t.full(1.25, [], "float32")
-    b = t.full(-3.5, [1, 1], "float32")
-    t.store_expect(t.select(cond, a, b), np.where(data > 0, 1.25, -3.5), 0)
+    lhs = t.full(1.25, [], "float32")
+    rhs = t.full(-3.5, [1, 1], "float32")
+    t.store_expect(t.select(cond, lhs, rhs), np.where(data > 0, 1.25, -3.5), 0)
     assert t.run_check()
     das = t.das()
     assert das.count("BroadcastS") == 2
     assert "BroadcastX" not in das and "BroadcastY" not in das
-
-
-@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_fold_full_dynamic_shape():
-    t = Tester("vector:dyn", use_pass_opt=True)
-    shape = t.int_array()
-    scalar = t.scalar(dvm.int64)
-    fill = t.full(scalar, shape, "int64")
-    original = t.store(fill)
-    expanded = t.store(t.broadcast(fill, [-1, 17]))
-    for rows, value in [(3, 2**40 + 1), (5, 7 - 2**40), (3, 2**40 + 3)]:
-        shape.update([rows, 1])
-        scalar.update(value)
-        t.run()
-        np.testing.assert_array_equal(t.output(original), np.full((rows, 1), value))
-        np.testing.assert_array_equal(t.output(expanded), np.full((rows, 17), value))
-        if dvm.Device.arch() == "AscendC310":
-            assert "BroadcastX" not in t.das()
-
-
-@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_clone_folded_full():
-    t = Tester("vector:dyn", use_pass_opt=True, run_mode="das")
-    shape = t.int_array()
-    fill = t.full(7, [1], "int32")
-    out = t.store(t.broadcast(fill, shape))
-    shape.update([2, 9])
-    t.codegen()
-    assert "BroadcastX" not in t.das()
-    clone = Tester("vector:dyn", use_pass_opt=True)
-    cloned_out, cloned_shape = clone.clone(t, [out, shape])
-    cloned_shape.update([4, 21])
-    clone.run()
-    np.testing.assert_array_equal(clone.output(cloned_out), np.full((4, 21), 7))
-    assert "BroadcastX" not in clone.das()
-    # Release the device runner before the simulator tears it down with the source tester.
-    del clone
 
 
 @arg_mark(plat_marks=['platform_ascend910b', 'platform_gpu'],

@@ -1299,8 +1299,6 @@ class BroadcastOp : public FlexOp {
     dst_shape_ref_ = shape_ref;
     shape_ref_ = &shape_;
   }
-  ~BroadcastOp() override { delete folded_; }
-  NDObject *FoldScalar();
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
@@ -1314,7 +1312,6 @@ class BroadcastOp : public FlexOp {
   NDSpaceData ndd_;
   IntArrayRef *dst_shape_ref_;
   ShapeWithRef shape_;
-  NDObject *folded_{nullptr};
 };
 
 class BroadcastScalarOp : public NDObject {
@@ -1330,7 +1327,6 @@ class BroadcastScalarOp : public NDObject {
   NDObject *Clone(CloneHelper &h) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
   scode_t GetScalar() const { return scalar_; }
-  virtual void CopyScalar(const BroadcastScalarOp &src) { scalar_ = src.scalar_; }
 
  protected:
   scode_t scalar_;
@@ -1341,10 +1337,6 @@ class BroadcastScalarOp : public NDObject {
 class BroadcastInt64ScalarOp : public BroadcastScalarOp {
  public:
   BroadcastInt64ScalarOp(uint64_t scalar, IntArrayRef *shape_ref);
-  void CopyScalar(const BroadcastScalarOp &src) override {
-    BroadcastScalarOp::CopyScalar(src);
-    high_ = static_cast<const BroadcastInt64ScalarOp &>(src).high_;
-  }
   uint64_t Emit(VectorKernel &k) override;
   NDObject *Clone(CloneHelper &h) override;
   void Dump(bool verbose, std::ostringstream &oss) override;

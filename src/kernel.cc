@@ -2785,7 +2785,6 @@ void VKernelS::Append(NDObject *obj) { build_ops_.push_back(obj); }
 
 bool VKernelS::NormBuild() {
   if (IsDynamic()) {
-    broadcast_tracker_.RecoverClear();
     Clear();
     if (static_ops_.empty()) {
       Optimize<true>(build_ops_, adopt_ops_);
@@ -2796,17 +2795,6 @@ bool VKernelS::NormBuild() {
     if (!Normalize(false) || !BrokerAffine()) {
       return false;
     }
-#ifndef DVM_ARCH_GPU
-    // Implicit broadcasts and the values of -1 dimensions are only known after Normalize.
-    if (std::any_of(objects_.begin(), objects_.end(), [](NDObject *op) {
-          return op->obj_id_ == kBroadcastTo && op->lhs_->obj_id_ == kBroadcastS;
-        })) {
-      pass::BasicBlock bb(objects_, &broadcast_tracker_, true);
-      pass::FoldScalarBroadcast(bb);
-      pass::DeadCodeEliminate(bb);
-      bb.Export(objects_);
-    }
-#endif
   } else {
     if (!Normalize(true)) {
       return false;

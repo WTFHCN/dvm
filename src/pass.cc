@@ -175,7 +175,7 @@ void BasicBlock::Export(std::vector<NDObject *> &objects) {
   }
 }
 
-NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object, bool owned) {
+NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object) {
   if (pos == object) {
     return object;
   }
@@ -183,7 +183,8 @@ NDObject *BasicBlock::Insert(NDObject *pos, NDObject *object, bool owned) {
   object->index_ = capacity_++;
   SetHead(object, -1);
   AddInputs(object);
-  if (owned) news_.push_back(object);
+  // object should be deleted by owner
+  news_.push_back(object);
   return object;
 }
 
@@ -622,9 +623,13 @@ void DeadCodeEliminate(BasicBlock &bb) {
 
 void FoldScalarBroadcast(BasicBlock &bb) {
   for (auto op : bb) {
-    if (op->obj_id_ != kBroadcastTo || op->lhs_->obj_id_ != kBroadcastS) continue;
-    auto fill = static_cast<BroadcastOp *>(op)->FoldScalar();
-    bb.Insert(op, fill, /*owned=*/false);
+    if (op->GetObjectType() != kBroadcastTo || op->lhs_->GetObjectType() != kBroadcastS ||
+        bb.GetUserNum(op->lhs_) != 1) {
+      continue;
+    }
+    auto fill = static_cast<BroadcastScalarOp *>(op->lhs_);
+    fill->shape_ref_ = op->shape_ref_;
+    fill->Ndd()->Reset(op->nd_.dims());
     bb.ReplaceAllUses(op, fill);
     bb.Erase(op);
   }
