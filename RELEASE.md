@@ -1,7 +1,12 @@
 # DVM Release Notes
 
 ---
-### r2.12(2026.12.18: 48fc68fc)
+### r2.12
+
+[DVM v2.12.0](https://github.com/mindspore-ai/dvm/releases/tag/v2.12.0) was released on 2026-12-23 from
+[commit `5ac89de5`](https://github.com/mindspore-ai/dvm/commit/5ac89de5441902ad69acdda394f0ebff7313add2).
+The release page includes the `torch_dvm` wheels, SHA256 checksums and A100 regression results for PyTorch 2.15.0 and 2.16.0.
+
 + add gpu backend: support vector and split kernel type.
 + add torch_dvm component: support runtime kernel fusion on PyTorch eager mode.
 + add agents component: including knowledge and skills for AI agents.

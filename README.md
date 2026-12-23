@@ -62,6 +62,10 @@ See the [operator development guide](docs/tutorial.md) for the architecture and 
 
 ## 🛠️ Installation
 
+For PyTorch on NVIDIA GPUs, [download a prebuilt `torch_dvm` wheel](https://github.com/mindspore-ai/dvm/releases/tag/v2.12.0)
+for Linux x86_64, CPython 3.11 and PyTorch 2.15.0 or 2.16.0 with CUDA 13.2.
+See the [PyTorch installation guide](torch/README.md#installation) for pip commands and source builds.
+
 ### Environment requirements
 
 The following requirements and build steps apply to the Ascend backend:

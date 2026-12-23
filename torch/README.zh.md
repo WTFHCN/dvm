@@ -10,6 +10,27 @@
 
 ## 安装
 
+### 安装预编译 wheel
+
+[DVM v2.12.0](https://github.com/mindspore-ai/dvm/releases/tag/v2.12.0) 提供适用于 Linux x86_64 和 CPython 3.11 的 wheel。
+每个 wheel 都包含 DVM CUDA 后端。请根据 PyTorch 版本下载对应的 wheel。
+
+| PyTorch 版本 | 下载 |
+| --- | --- |
+| `2.15.0+cu132` | [适用于 PyTorch 2.15.0 的 torch_dvm](https://github.com/mindspore-ai/dvm/releases/download/v2.12.0/torch_dvm-2.12.0%2Bpt2.15.0.cu132-cp311-cp311-linux_x86_64.whl) |
+| `2.16.0+cu132` | [适用于 PyTorch 2.16.0 的 torch_dvm](https://github.com/mindspore-ai/dvm/releases/download/v2.12.0/torch_dvm-2.12.0%2Bpt2.16.0.cu132-cp311-cp311-linux_x86_64.whl) |
+
+下载后对照 [SHA256SUMS](https://github.com/mindspore-ai/dvm/releases/download/v2.12.0/SHA256SUMS) 校验文件。
+以 PyTorch 2.16.0 为例，在下载目录中运行以下命令。
+
+```bash
+python -m pip install --index-url https://download.pytorch.org/whl/cu132 'torch==2.16.0+cu132'
+python -m pip install ./torch_dvm-2.12.0+pt2.16.0.cu132-cp311-cp311-linux_x86_64.whl
+python -m pip check
+```
+
+### 从源码构建
+
 在仓库根目录运行 `bash build.sh -t` 默认构建 **cu132**。每个 PyTorch、CUDA、Python ABI 和平台组合
 在 `dist/` 下生成一个多架构 wheel，内含 DVM CUDA 后端。构建时，所选 Python 环境的
 `torch.version.cuda` 和 `nvcc` 的主、次版本都须与目标一致。可以用 `PYTHON` 和 `CUDA_HOME` 选择环境。

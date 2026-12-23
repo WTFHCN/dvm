@@ -14,6 +14,27 @@ dependencies require it.
 
 ## Installation
 
+### Install a prebuilt wheel
+
+[DVM v2.12.0](https://github.com/mindspore-ai/dvm/releases/tag/v2.12.0) provides wheels for Linux x86_64 and
+CPython 3.11. Each wheel includes the DVM CUDA backend. Download the wheel matching your PyTorch build.
+
+| PyTorch build | Download |
+| --- | --- |
+| `2.15.0+cu132` | [torch_dvm for PyTorch 2.15.0](https://github.com/mindspore-ai/dvm/releases/download/v2.12.0/torch_dvm-2.12.0%2Bpt2.15.0.cu132-cp311-cp311-linux_x86_64.whl) |
+| `2.16.0+cu132` | [torch_dvm for PyTorch 2.16.0](https://github.com/mindspore-ai/dvm/releases/download/v2.12.0/torch_dvm-2.12.0%2Bpt2.16.0.cu132-cp311-cp311-linux_x86_64.whl) |
+
+Verify the download against [SHA256SUMS](https://github.com/mindspore-ai/dvm/releases/download/v2.12.0/SHA256SUMS).
+For PyTorch 2.16.0, run these commands from the download directory.
+
+```bash
+python -m pip install --index-url https://download.pytorch.org/whl/cu132 'torch==2.16.0+cu132'
+python -m pip install ./torch_dvm-2.12.0+pt2.16.0.cu132-cp311-cp311-linux_x86_64.whl
+python -m pip check
+```
+
+### Build from source
+
 Run `bash build.sh -t` from the repository root to build **cu132** by default. Each
 combination of PyTorch, CUDA, Python ABI and platform gets one multi-architecture
 wheel in `dist/` with the DVM CUDA backend. Both `torch.version.cuda` in the build

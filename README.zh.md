@@ -54,6 +54,10 @@ DVM 支持 Huawei Ascend NPU 硬件，并覆盖 c220、c310 系列芯片架构�
 
 ## 🛠️ 安装
 
+在 NVIDIA GPU 上使用 PyTorch 时，可[下载 `torch_dvm` 预编译 wheel](https://github.com/mindspore-ai/dvm/releases/tag/v2.12.0)。
+该版本适用于 Linux x86_64、CPython 3.11 和 CUDA 13.2 版 PyTorch 2.15.0 或 2.16.0。
+pip 安装命令与源码构建方法见 [PyTorch 安装指南](torch/README.zh.md#安装)。
+
 ### 环境要求
 
 以下环境要求与构建步骤适用于 Ascend 后端：
