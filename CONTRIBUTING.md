@@ -206,6 +206,17 @@ link the corresponding requests and coordinate updates with maintainers.
 
 ## CI, review, and merge
 
+The [DVM gate run #376](https://log-build.mindspore.cn/job/Dvm_Github_Gate/376) passed on 2026-12-23 for
+[PR #187](https://github.com/mindspore-ai/dvm/pull/187#issuecomment-7979301224). The run covered the following platforms.
+
+| Backend | Build | Smoke tests |
+| --- | --- | --- |
+| Ascend | CentOS on AArch64 and x86_64 | Ascend 910B on EulerOS AArch64 |
+| NVIDIA GPU | Ubuntu x86_64, CUDA 13.2, PyTorch 2.15.0 and 2.16.0 | Ubuntu x86_64, CUDA 13.2, PyTorch 2.15.0, single and multiple GPUs |
+
+For the separate A100 regression results on both PyTorch versions, see the
+[v2.12.0 release](https://github.com/mindspore-ai/dvm/releases/tag/v2.12.0).
+
 The checked-in GitHub workflows implement the following checks. The target branch's
 [repository rules](https://github.com/mindspore-ai/dvm/rules) determine which checks and approvals are required.
 

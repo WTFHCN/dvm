@@ -164,6 +164,16 @@ Ascend 需记录 CANN 和驱动版本，NVIDIA GPU 需记录 CUDA 和驱动版�
 
 ## CI、评审与合入
 
+[PR #187](https://github.com/mindspore-ai/dvm/pull/187#issuecomment-7979301224) 的 [DVM 门禁流水线 #376](https://log-build.mindspore.cn/job/Dvm_Github_Gate/376)
+于 2026 年 12 月 23 日通过，覆盖以下平台。
+
+| 后端 | 构建 | 冒烟测试 |
+| --- | --- | --- |
+| 昇腾 | CentOS，AArch64 和 x86_64 | EulerOS AArch64，昇腾 910B |
+| NVIDIA GPU | Ubuntu x86_64，CUDA 13.2，PyTorch 2.15.0 和 2.16.0 | Ubuntu x86_64，CUDA 13.2，PyTorch 2.15.0，单卡和多卡 |
+
+两个 PyTorch 版本在 A100 上单独执行的回归测试结果见 [v2.12.0 发布说明](https://github.com/mindspore-ai/dvm/releases/tag/v2.12.0)。
+
 仓库中的 GitHub 工作流实现了以下检查。哪些检查与批准属于必需项，以目标分支的实时[仓库规则](https://github.com/mindspore-ai/dvm/rules)为准。
 
 - **`label-check`：** [标签工作流](.github/workflows/label-check.yml)要求有效的 `ci-pipeline-passed` 或 `ci-pipeline-passed-but-overtime` 标签。标签在添加后 24 小时过期；新增推送会移除旧的 CI 通过标签，需要新的验证结果。超时标签保留耗时异常信息。
