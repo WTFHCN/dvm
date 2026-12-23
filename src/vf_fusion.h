@@ -166,6 +166,7 @@ class VfFusionOp final : public CustomOp {
   XhsN<kMaxVfExtraInputs> xhs_data_;
   VfXOutN<kMaxVfExtraOutputs> xout_data_;
   std::array<DataType, kMaxVfExtraOutputs> xout_types_{};
+  ReuseEntry reuse_data_[kMaxVfExtraOutputs + 1]{};
 };
 
 using VfValueNames = std::unordered_map<NDObject *, std::string>;

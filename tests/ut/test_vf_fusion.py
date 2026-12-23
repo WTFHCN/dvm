@@ -30,6 +30,8 @@ def isolated_workdir(monkeypatch, tmp_path):
     monkeypatch.delenv("DVM_VF_JIT_CACHE_DIR", raising=False)
     dvm.Kernel.set_vf_fusion(0)
     monkeypatch.chdir(tmp_path)
+    yield
+    dvm.Kernel.set_vf_fusion(0)
 
 
 def run_codegen_in_child(request):
@@ -931,3 +933,21 @@ def test_vf_reduce_schedule():
     assert "Custom" in dump and "ExtOut" in dump
     assert "view_load" in das
     assert "SumJoin" not in das and "store_atomic" not in das
+
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+@pytest.mark.parametrize("multi_output", [False, True])
+def test_vf_reuse(multi_output):
+    dvm.Kernel.set_vf_fusion(1)
+    t = Tester()
+    t.set_passes("VfFusion", "ReorderLoad", "ReorderStore")
+    a = np.arange(17425, dtype=np.float32) % 13 - 6
+    x, y, z = [t.copy(t.load(a + i)) for i in range(3)]
+    v = t.add(x, y)
+    out = t.cast(t.mul(v, z), "float16")
+    if multi_output:
+        t.store_expect(t.copy(v), a + a + 1, eps=0)
+    t.store_expect(t.copy(out), ((a + a + 1) * (a + 2)).astype(np.float16), eps=0)
+    t.store_expect(t.copy(x), a, eps=0)  # x must survive the VF.
+    assert t.run_check()
+    assert t.dump().count("Custom") == 1
+    assert ("ExtOut" in t.dump()) == multi_output

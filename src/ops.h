@@ -432,6 +432,7 @@ class VectorKernel;
 #define OBJ_FLAG_XOUT (4u << 16)
 #define OBJ_FLAG_EAGER (8u << 16)
 #define OBJ_FLAG_STAGE_IO (16u << 16)
+#define OBJ_FLAG_X_REUSE (32u << 16)
 
 #define OBJ_FLAG_CAST_NOLOSS (1u << 31)
 #define OBJ_FLAG_FLEX_INPL_WS (1u << 31)
@@ -1492,12 +1493,36 @@ class DVM_EXPORT CustomOp : public FlexOp {
     flags_ |= OBJ_FLAG_XOUT;
   }
 
+  NDObject *Input(size_t i) const { return i == 0 ? lhs_ : i == 1 ? rhs_ : xhs_->data[i - 2]; }
+  NDObject *Output(size_t i) { return i == 0 ? static_cast<NDObject *>(this) : xout_->data[i - 1]; }
+  size_t OutputCount() const { return xout_ ? 1 + xout_->out_num : 1; }
+
+  struct ReuseEntry {
+    uint32_t input_mask{0};
+    int selected{-1};
+  };
+
+  void SetReuseTable(ReuseEntry *table) {
+    reuse_table_ = table;
+    flags_ |= OBJ_FLAG_X_REUSE;
+  }
+  ReuseEntry *ReuseTable() const { return (flags_ & OBJ_FLAG_X_REUSE) ? reuse_table_ : nullptr; }
+  void SetReuseSelected(size_t i, int selected) { reuse_table_[i].selected = selected; }
+  NDObject *ReuseInput(size_t i) const {
+    auto table = ReuseTable();
+    if (table == nullptr) return nullptr;
+    int selected = table[i].selected;
+    if (selected < 0) return nullptr;
+    return Input(selected);
+  }
+
   XOut *xout_{nullptr};
 
  protected:
   NDSpaceData ndd_;
   ShapeWithRef shape_;
   uint64_t func_id_{0};
+  ReuseEntry *reuse_table_{nullptr};
 };
 
 class GraphTracker {
