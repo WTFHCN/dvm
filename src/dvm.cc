@@ -322,6 +322,7 @@ class BroadcastScalarRefOp : public BroadcastScalarOp {
     auto shape_ref = h.GetClone(shape_ref_);
     return new BroadcastScalarRefOp(h.GetClone(scalar_ref_), shape_ref, type_id_);
   }
+  bool IsScalarRef() const override { return true; }
 
  private:
   ScalarRef *scalar_ref_;
@@ -384,6 +385,7 @@ class BroadcastInt64ScalarRefOp : public BroadcastInt64ScalarOp {
   NDObject *Clone(CloneHelper &h) override {
     return new BroadcastInt64ScalarRefOp(h.GetClone(scalar_ref_), h.GetClone(shape_ref_));
   }
+  bool IsScalarRef() const override { return true; }
 
  private:
   ScalarRef *scalar_ref_;

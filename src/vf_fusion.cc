@@ -85,6 +85,8 @@ bool IsSupportedCompareScalar(const CompareScalarOp *op) {
   return !op->IsScalarRef() && *CompareScalarIntrinsic(op->GetCmpType()) != '\0';
 }
 
+bool IsSupportedBroadcastScalar(const BroadcastScalarOp *op) { return !op->IsScalarRef(); }
+
 bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
   if (op->type_id_ == kInt64 || (op->lhs_ && op->lhs_->type_id_ == kInt64)) {
     return false;
@@ -100,6 +102,8 @@ bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
         return IsSupportedBinaryScalar(static_cast<BinaryScalarOp *>(op));
       case kCompareS:
         return IsSupportedCompareScalar(static_cast<CompareScalarOp *>(op));
+      case kBroadcastS:
+        return IsSupportedBroadcastScalar(static_cast<BroadcastScalarOp *>(op));
       case kCast:
       case kCompare:
       case kFma:
@@ -118,6 +122,8 @@ bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
         return true;
       case kCompareS:
         return IsSupportedCompareScalar(static_cast<CompareScalarOp *>(op));
+      case kBroadcastS:
+        return IsSupportedBroadcastScalar(static_cast<BroadcastScalarOp *>(op));
       default:
         return false;
     }
@@ -324,11 +330,13 @@ VfPartition BuildPartition(const VfGraphContext &graph, std::vector<NDObject *> 
   NodeSet members(partition.nodes.begin(), partition.nodes.end());
   NodeSet seen_inputs;
   for (auto *node : partition.nodes) {
-    node->ForInput([&](NDObject *input) {
-      if (members.count(input) == 0 && seen_inputs.insert(input).second) {
-        partition.inputs.push_back(input);
-      }
-    });
+    if (node->GetObjectType() != kBroadcastS) {
+      node->ForInput([&](NDObject *input) {
+        if (members.count(input) == 0 && seen_inputs.insert(input).second) {
+          partition.inputs.push_back(input);
+        }
+      });
+    }
     bool has_external_user = false;
     for (auto *user : graph.bb.GetUsers(node)) {
       if (members.count(user) == 0) {
@@ -556,6 +564,17 @@ std::string ScalarLiteral(scode_t scalar, DataType type) {
   }
 }
 
+std::string BroadcastScalarLiteral(scode_t scalar, DataType type) {
+  switch (type) {
+    case kFloat16:
+      return FloatLiteral(static_cast<float>(Float16(static_cast<uint16_t>(scalar))));
+    case kBFloat16:
+      return FloatLiteral(static_cast<float>(BFloat16(static_cast<uint16_t>(scalar))));
+    default:
+      return ScalarLiteral(scalar, type);
+  }
+}
+
 uint64_t Fnv1aAppend(uint64_t hash, const std::string &text) {
   for (unsigned char c : text) {
     hash ^= c;
@@ -586,6 +605,8 @@ void AppendNodeAttributes(std::ostringstream &stream, NDObject *node) {
   } else if (node->GetObjectType() == kCompareS) {
     const auto *compare = static_cast<CompareScalarOp *>(node);
     stream << compare->GetCmpType() << ':' << compare->GetScalar();
+  } else if (node->GetObjectType() == kBroadcastS) {
+    stream << static_cast<BroadcastScalarOp *>(node)->GetScalar();
   } else if (node->GetObjectType() == kCast) {
     stream << node->lhs_->type_id_ << '>' << node->type_id_;
   }
@@ -889,6 +910,8 @@ void VfCceInstructionEmitter::Emit(size_t index, const VfInstruction &instructio
     case kCompareS:
       EmitCompareScalar(index, instruction);
       break;
+    case kBroadcastS:
+      break;
     case kFma:
       EmitFma(instruction);
       break;
@@ -1154,6 +1177,12 @@ void VfCceSourceEmitter::EmitDeclarations() {
 void VfCceSourceEmitter::EmitBroadcastConstants() {
   for (size_t i = 0; i < program_.instructions.size(); ++i) {
     const auto &instruction = program_.instructions[i];
+    if (instruction.node->GetObjectType() == kBroadcastS) {
+      const auto *broadcast = static_cast<BroadcastScalarOp *>(instruction.node);
+      source_ << "    vbr(v" << i << ", "
+              << BroadcastScalarLiteral(broadcast->GetScalar(), instruction.node->type_id_) << ");\n";
+      continue;
+    }
     if (instruction.node->GetObjectType() != kBinaryS) {
       continue;
     }

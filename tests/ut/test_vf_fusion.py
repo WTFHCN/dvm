@@ -99,6 +99,27 @@ def make_f32_multi_output_graph(t, shape=(1024, 1024)):
     t.store_expect(out, out_expect)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+def test_broadcast_scalar_in_vf_fusion():
+    dvm.Kernel.set_vf_fusion(1)
+    shape = (128, 257)
+    data = np.random.normal(0.0, 0.3, shape).astype(np.float32)
+
+    t = Tester()
+    t.set_passes("VfFusion")
+    x = t.load(data)
+    fill = t.full(0.25, shape, "float32")
+    value = t.mul(t.add(x, fill), 0.5)
+    t.store_expect(value, (data + np.float32(0.25)) * np.float32(0.5))
+
+    t.codegen()
+    dump = t.dump()
+    assert dump.count("Custom") == 1
+    assert "BroadcastS" not in dump
+    assert t.run_check()
+
+
 def make_gelu_graph(t, shape=(1024, 1024)):
     x_np = np.random.normal(-1.0, 1.0, shape).astype(np.float32)
 
