@@ -2648,6 +2648,12 @@ uint64_t VKernelS::BrokerCodeGen(VKernel **hold_kernel) {
 }
 
 void VectorKernel::InOutReusePlan(const DimArray *dom) {
+#ifdef DVM_ARCH_GPU
+  // Pointwise skips tiling, so tile masks cannot distinguish broadcast loads from dense loads.
+  if (dom == nullptr && code_.vm_type_ == Code::kVmPointwise) {
+    dom = &DimSpace();
+  }
+#endif
   for (size_t i = 0; i < objects_.size(); ++i) {
     auto op = objects_[i];
     if (!op->InplaceProp()) {
