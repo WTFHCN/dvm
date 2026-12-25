@@ -15,12 +15,13 @@
  */
 
 #include <algorithm>
-#include <queue>
 #include <cstdint>
+#include <limits>
+#include <queue>
 #include <tuple>
-#include <vector>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include "pass.h"
 #include "kernel.h"
 
@@ -29,87 +30,225 @@ namespace dvm::pass {
 namespace {
 constexpr int STATIC_LIVE = 2;
 constexpr int DYN_LIVE = 1;
+constexpr size_t kMaxPeakDpNodes = 24;
+using OpOrder = std::vector<NDObject *>;
+using Liveness = std::vector<uint8_t>;
 
-size_t LivenessAnalyze(BasicBlock &bb, std::unordered_map<NDObject *, int> &lives) {
-  for (auto obj : bb) {
-    if (obj->IsLoad()) {
-      lives[obj] = STATIC_LIVE;
-    } else if (obj->IsStore()) {
-      lives[obj->lhs_] = STATIC_LIVE;
-    }
+// Custom writes all outputs together. ExtOut tracks their subsequent uses.
+int DynamicXOutCount(const NDObject *op, const Liveness &lives) {
+  if (!op->CheckFlag(OBJ_FLAG_XOUT)) return 0;
+  const auto *xout = static_cast<const CustomOp *>(op)->xout_;
+  int count = 0;
+  for (int i = 0; i < xout->out_num; ++i) {
+    if (lives[xout->data[i]->index_] != STATIC_LIVE) ++count;
   }
-  size_t current = lives.size();
-  size_t peak = current;
-  for (auto obj : bb.Reverse()) {
-    if (!lives.count(obj)) {
-      continue;
-    }
-    obj->ForInput([&lives, &current](NDObject *in) {
-      if (auto it = lives.find(in); it == lives.end()) {
-        current++;
-        lives[in] = DYN_LIVE;
+  return count;
+}
+
+// Load and Store buffers are independent of the compute order.
+Liveness StaticBuffers(BasicBlock &bb) {
+  Liveness lives(bb.capacity(), 0);
+  for (auto op : bb) {
+    if (op->IsLoad()) lives[op->index_] = STATIC_LIVE;
+    if (op->IsStore()) lives[op->lhs_->index_] = STATIC_LIVE;
+  }
+  return lives;
+}
+
+// Recompute only the values in this block or component. `scratch` is reset for
+// every order. Workspace and runtime in-place allocation remain outside this
+// peak model, so dynamic inputs and results are counted independently.
+int DynamicPeak(const OpOrder &order, Liveness &scratch) {
+  for (auto op : order) {
+    if (scratch[op->index_] == DYN_LIVE) scratch[op->index_] = 0;
+  }
+  int current = 0;
+  int peak = 0;
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
+    auto op = *it;
+    if (scratch[op->index_] == 0) continue;
+    op->ForInput([&](NDObject *input) {
+      auto &state = scratch[input->index_];
+      if (state == 0) {
+        state = DYN_LIVE;
+        ++current;
       }
     });
-    if (current > peak) {
-      peak = current;
-    }
-    if (lives[obj] == DYN_LIVE) {
-      current--;
-    }
+    peak = std::max(peak, current + DynamicXOutCount(op, scratch));
+    if (scratch[op->index_] == DYN_LIVE) --current;
   }
   return peak;
 }
 
-std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb, std::unordered_map<NDObject *, int> &lives) {
-  // Preprocess, calculate points of all objects
-  std::unordered_map<NDObject *, int64_t> points;
-  std::unordered_map<NDObject *, int64_t> heights;
-  constexpr int64_t B1 = -1;
-  constexpr int64_t B2 = 1000;
-  constexpr int64_t B3 = 1000000;
-  for (auto obj : bb.Reverse()) {
-    int64_t height = 0;
-    for (auto user : bb.GetUsers(obj)) {
-      if (auto h = heights[user] + 1; h > height) {
-        height = h;
-      }
+std::vector<OpOrder> SplitComputeGroups(const OpOrder &order,
+                                        std::vector<int> &local_id) {
+  // Join compute edges before assigning bits. A shared Load does not connect two branches.
+  std::vector<int> parent(local_id.size());
+  auto find = [&parent](int i) {
+    while (i != parent[i]) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
     }
-    heights[obj] = height;
-    int64_t point = height * B1;
-    if (!obj->IsSimd()) {
-      point += B3;
-    }
-    obj->ForInput([&lives, &point](NDObject *in) {
-      if (lives[in] == DYN_LIVE) {
-        point += B2;
-      }
+    return i;
+  };
+  for (auto op : order) {
+    if (!op->IsSimd()) continue;
+    parent[op->index_] = op->index_;
+    op->ForInput([&](NDObject *input) {
+      if (input->IsSimd()) parent[find(input->index_)] = op->index_;
     });
-    points[obj] = point;
   }
-  auto compare = [&points](NDObject *a, NDObject *b) { return points[a] < points[b]; };
-  std::priority_queue<NDObject *, std::vector<NDObject *>, decltype(compare)> pq(compare);
-  std::unordered_map<NDObject *, uint32_t> in_degrees;
-  for (auto obj : bb) {
-    in_degrees[obj] = GetInputsNum(obj);
-    if (in_degrees[obj] == 0) {
-      pq.push(obj);
+
+  // Preserve the input topological order within each group, even with holes in index_ after fusion.
+  std::vector<OpOrder> groups;
+  std::vector<int> group_id(parent.size(), -1);
+  for (auto op : order) {
+    if (!op->IsSimd()) continue;
+    auto &id = group_id[find(op->index_)];
+    if (id < 0) {
+      id = static_cast<int>(groups.size());
+      groups.emplace_back();
+    }
+    local_id[op->index_] = static_cast<int>(groups[id].size());
+    groups[id].push_back(op);
+  }
+  return groups;
+}
+
+class PeakLivenessDP {
+ public:
+  PeakLivenessDP(OpOrder &group, const std::vector<int> &local_id,
+                 const Liveness &lives)
+      : group_(group) {
+    nodes_.reserve(group.size());
+    // Cap preallocation at 2^16 states so a 24-node component stays bounded.
+    memo_.reserve(size_t{1} << std::min(group.size(), size_t{16}));
+    for (auto op : group) {
+      uint32_t bit = 1u << nodes_.size();
+      const auto state = lives[op->index_];
+      Node node{op, state != 0, state == DYN_LIVE};
+      op->ForInput([&](NDObject *input) {
+        if (!input->IsSimd()) return;
+        int id = local_id[input->index_];
+        nodes_[id].users |= bit;
+        if (node.result_live && lives[input->index_] == DYN_LIVE) node.dynamic_inputs |= 1u << id;
+      });
+      // ExtOut nodes track subsequent uses. Charge their buffers at the producer only for this step.
+      if (node.result_live) node.dynamic_xout = DynamicXOutCount(op, lives);
+      const int required = __builtin_popcount(node.dynamic_inputs) +
+                           node.dynamic_result + node.dynamic_xout;
+      stop_at_peak_ = std::max(stop_at_peak_, required);
+      nodes_.push_back(node);
     }
   }
-  std::vector<NDObject *> res;
-  res.reserve(bb.size());
-  while (!pq.empty()) {
-    auto obj = pq.top();
-    pq.pop();
-    res.emplace_back(obj);
-    for (auto user : bb.GetUsers(obj)) {
-      --in_degrees[user];
-      if (in_degrees[user] == 0) {
-        pq.push(user);
+
+  int Schedule(int scheduled_peak) {
+    stop_at_peak_ = std::max(stop_at_peak_, scheduled_peak);
+    uint32_t remaining = (1u << group_.size()) - 1;
+    const int peak = Solve(remaining, 0);
+    size_t end = group_.size();
+    while (remaining) {
+      auto i = memo_.at(remaining).last;
+      group_[--end] = nodes_[i].op;
+      remaining ^= 1u << i;
+    }
+    return std::max(stop_at_peak_, peak);
+  }
+
+ private:
+  struct Node {
+    NDObject *op;
+    bool result_live;
+    bool dynamic_result;
+    uint32_t users{0};
+    uint32_t dynamic_inputs{0};
+    int dynamic_xout{0};
+  };
+  struct Cost {
+    int peak{std::numeric_limits<int>::max()};
+    int last{-1};
+  };
+
+  // Schedule sinks backwards. The already scheduled suffix determines which
+  // values cross the cut, so the remaining subset alone identifies the state.
+  int Solve(uint32_t remaining, uint32_t live) {
+    if (!remaining) return 0;
+    auto &best = memo_[remaining];
+    if (best.last >= 0) return best.peak;
+    // Prefer the original order when multiple sinks yield the same cost.
+    for (uint32_t candidates = remaining; candidates;) {
+      const int i = 31 - __builtin_clz(candidates);
+      const auto bit = 1u << i;
+      candidates ^= bit;
+      const auto &node = nodes_[i];
+      if (remaining & node.users) continue;
+      auto during = live | node.dynamic_inputs;
+      int pressure = node.result_live ? __builtin_popcount(during) + node.dynamic_xout : 0;
+      if (pressure >= best.peak) continue;
+      const int peak = std::max(pressure, Solve(remaining ^ bit, during & ~bit));
+      if (peak < best.peak) {
+        best = {peak, i};
+        // A smaller component peak cannot reduce the block peak further.
+        if (peak <= stop_at_peak_) break;
       }
     }
+    return best.peak;
   }
-  return res;
+
+  OpOrder &group_;
+  int stop_at_peak_{0};
+  std::vector<Node> nodes_;
+  std::unordered_map<uint32_t, Cost> memo_;
+};
+
+int ScheduleLargeGroup(const BasicBlock &bb, OpOrder &group,
+                       const std::vector<int> &local_id, Liveness &lives) {
+  constexpr int kDynamicInputWeight = 1000;
+  // Loads are ready up front. Each compute input slot contributes one edge, including duplicates.
+  struct Priority {
+    int height{0};
+    int pending{0};
+    int64_t score{0};
+  };
+  std::vector<Priority> priorities(group.size());
+  auto priority = [&](NDObject *op) -> Priority & { return priorities[local_id[op->index_]]; };
+  for (auto it = group.rbegin(); it != group.rend(); ++it) {
+    auto op = *it;
+    auto &p = priority(op);
+    for (auto user : bb.GetUsers(op)) {
+      int height = user->IsSimd() ? priority(user).height : 0;
+      p.height = std::max(p.height, height + 1);
+    }
+    p.score = -p.height;
+    op->ForInput([&](NDObject *input) {
+      if (input->IsSimd()) ++p.pending;
+      if (lives[input->index_] == DYN_LIVE) p.score += kDynamicInputWeight;
+    });
+  }
+  auto compare = [&](NDObject *a, NDObject *b) {
+    return priority(a).score < priority(b).score;
+  };
+  std::priority_queue<NDObject *, std::vector<NDObject *>, decltype(compare)> ready(compare);
+  for (auto op : group) {
+    if (!priority(op).pending) ready.push(op);
+  }
+  OpOrder candidate;
+  candidate.reserve(group.size());
+  while (!ready.empty()) {
+    auto op = ready.top();
+    ready.pop();
+    candidate.push_back(op);
+    for (auto user : bb.GetUsers(op)) {
+      if (user->IsSimd() && --priority(user).pending == 0) ready.push(user);
+    }
+  }
+  const int original = DynamicPeak(group, lives);
+  const int peak = DynamicPeak(candidate, lives);
+  if (peak >= original) return original;
+  group.swap(candidate);
+  return peak;
 }
+
 }  // namespace
 
 void ObjectList::Build(const std::vector<NDObject *> &objects, bool reindex) {
@@ -459,23 +598,41 @@ void InsertRemovePad(BasicBlock &block) {
 }
 
 void PrintPeakLive(BasicBlock &bb) {
-  std::unordered_map<NDObject *, int> lives;
-  auto maxlive = LivenessAnalyze(bb, lives);
-  std::cout << "peak live: " << maxlive << std::endl;
+  auto lives = StaticBuffers(bb);
+  std::cout << "peak live: " << DynamicPeak(bb.ToVector<false>(), lives) << std::endl;
 }
 
 void CompactPeakLiveness(BasicBlock &bb) {
-  std::vector<NDObject *> backup = bb.ToVector<false>();
-  std::unordered_map<NDObject *, int> lives;
-  auto old_peak = LivenessAnalyze(bb, lives);
-  auto new_order = ReorderObjectsHeuristic(bb, lives);
-  bb.Build(new_order, false);
-  lives.clear();
-  auto new_peak = LivenessAnalyze(bb, lives);
-  if (new_peak >= old_peak) {
-    // Reorder cause a bad result, rollback
-    bb.Build(backup, false);
+  auto lives = StaticBuffers(bb);
+  const auto original_order = bb.ToVector<false>();
+  const int original_peak = DynamicPeak(original_order, lives);
+  if (original_peak <= 1) return;
+
+  std::vector<int> local_id(bb.capacity(), -1);
+  auto groups = SplitComputeGroups(original_order, local_id);
+  // The large components set a lower bound for the remaining DP searches.
+  int peak = 0;
+  for (auto &group : groups) {
+    if (group.size() > kMaxPeakDpNodes) {
+      peak = std::max(peak, ScheduleLargeGroup(bb, group, local_id, lives));
+    }
   }
+  for (auto &group : groups) {
+    if (group.size() > 1 && group.size() <= kMaxPeakDpNodes) {
+      peak = PeakLivenessDP(group, local_id, lives).Schedule(peak);
+    }
+  }
+
+  OpOrder order;
+  order.reserve(original_order.size());
+  for (auto op : original_order) {
+    if (op->IsLoad()) order.push_back(op);
+  }
+  for (const auto &group : groups) order.insert(order.end(), group.begin(), group.end());
+  for (auto op : original_order) {
+    if (op->IsStore()) order.push_back(op);
+  }
+  if (DynamicPeak(order, lives) < original_peak) bb.Build(order, false);
 }
 
 void EliminateReshape(BasicBlock &bb) {
@@ -872,8 +1029,8 @@ class PassOptimizerC310 : public PassOptimizer {
     }
     EliminateDiamondView(bb);
     AxpyFusion(bb);
-    CompactPeakLiveness(bb);
     VfFusion(bb);
+    CompactPeakLiveness(bb);
     ReorderLoad(bb);
     ReorderStore(bb);
     VectorDoubleBuffer(bb);
