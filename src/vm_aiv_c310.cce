@@ -887,17 +887,20 @@ __aicore_inline__ void ExpandBroadcastX(__ubuf__ T *xd, const vBroadcastX &op) {
   }
 }
 
-template <typename T>
-__aicore_inline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
-  vBroadcastX op;
-  vBroadcastX::Decode(pc, head, op);
+template <typename T, bool MultiVector>
+__aicore_inline__ void BroadcastXRows(const vBroadcastX &op) {
   __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
   __ubuf__ T *xn = (__ubuf__ T *)(op.xn);
   __VEC_SCOPE__ {
     RegTensor<T> vreg0;
-    uint32_t sregLower = BlockNum(T);
-    uint32_t max_block = min(sregLower, static_cast<uint32_t>(op.count));
-    vector_bool stPreg = UpdateMask<T>(max_block);
+    constexpr uint32_t lanes = BlockNum(T);
+    const uint32_t count = op.count;
+    const uint16_t repeats = MultiVector ? CeilDiv(count, lanes) : 1;
+    vector_bool mask;
+    if constexpr (!MultiVector) {
+      uint32_t remaining = min(lanes, count);
+      mask = UpdateMask<T>(remaining);
+    }
     constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();
     for (uint16_t k = 0; k < (uint16_t)op.iter_num; k++) {
       for (uint16_t i = 0; i < (uint16_t)op.lead_num; i++) {
@@ -914,23 +917,87 @@ __aicore_inline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
           vlds(vreg0, xn, xn_offset, BRC_B8);
         }
         uint32_t xd_offset = k * op.count * op.lead_num + i * op.count;
-        if constexpr (sizeof(T) == 8) {
-          vsts((vector_2xvl_s64 &)vreg0, xd, xd_offset, stPreg);
-        } else {
-          vsts(vreg0, xd, xd_offset, distValue, stPreg);
+        uint32_t remaining = count;
+        for (uint16_t j = 0; j < repeats; ++j) {
+          if constexpr (MultiVector) {
+            mask = UpdateMask<T>(remaining);
+          }
+          if constexpr (sizeof(T) == 8) {
+            vsts((vector_2xvl_s64 &)vreg0, xd, xd_offset + j * lanes, mask);
+          } else {
+            vsts(vreg0, xd, xd_offset + j * lanes, distValue, mask);
+          }
         }
       }
     }
   }
+}
 
+template <typename T>
+__aicore_inline__ void BroadcastXCopy(const vBroadcastX &op) {
+  BroadcastXRows<T, false>(op);
   if (op.count > BlockNum(T)) {
-    ExpandBroadcastX(xd, op);
+    ExpandBroadcastX((__ubuf__ T *)(op.xd), op);
   }
 }
 
-__aicore_inline__ void BroadcastY(bcodeptr_t pc, uint64_t head) {
-  vBroadcastY op;
-  vBroadcastY::Decode(pc, head, op);
+template <typename T>
+__aicore_inline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vBroadcastX op;
+  vBroadcastX::Decode(pc, head, op);
+  if (op.count > BlockNum(T) && op.count <= 2048 && op.lead_num < 16) {
+    BroadcastXRows<T, true>(op);
+  } else {
+    BroadcastXCopy<T>(op);
+  }
+}
+
+__aicore_inline__ void BroadcastYVF(const vBroadcastY &op) {
+  __ubuf__ uint32_t *xd = (__ubuf__ uint32_t *)(op.xd);
+  __ubuf__ uint32_t *xn = (__ubuf__ uint32_t *)(op.xn);
+  const uint32_t width = static_cast<uint32_t>(op.dup_stride) * 8;
+  constexpr uint32_t lanes = BlockNum(uint32_t);
+  const uint16_t chunks = CeilDiv(width, lanes);
+  const uint16_t repeats = op.dup_num;
+  __VEC_SCOPE__ {
+    RegTensor<uint32_t> value;
+    uint32_t remaining = width;
+    for (uint16_t j = 0; j < chunks; ++j) {
+      const uint32_t col = j * lanes;
+      vector_bool mask = UpdateMask<uint32_t>(remaining);
+      vlds(value, xn, col, NORM);
+      for (uint16_t i = 0; i < repeats; ++i) {
+        vsts(value, xd, i * width + col, NORM_B32, mask);
+      }
+    }
+  }
+}
+
+__aicore_inline__ void BroadcastYPack(const vBroadcastY &op) {
+  __ubuf__ uint32_t *xn = (__ubuf__ uint32_t *)(op.xn);
+  __ubuf__ uint32_t *xd = (__ubuf__ uint32_t *)(op.xd);
+  const uint32_t width = static_cast<uint32_t>(op.dup_stride) * 8;
+  const uint32_t total = width * op.dup_num;
+  constexpr uint32_t lanes = BlockNum(uint32_t);
+  const uint16_t chunks = CeilDiv(total, lanes);
+  __VEC_SCOPE__ {
+    RegTensor<int32_t> seq;
+    RegTensor<uint32_t> index, modmask, source, packed;
+    vector_bool full = CreateMask<uint32_t>();
+    vci(seq, static_cast<int32_t>(0), INC_ORDER);
+    vbr(modmask, width - 1);
+    vand(index, reinterpret_cast<RegTensor<uint32_t> &>(seq), modmask, full, MODE_ZEROING);
+    vlds(source, xn, 0, NORM);
+    vselr(packed, source, index);
+    uint32_t remaining = total;
+    for (uint16_t j = 0; j < chunks; ++j) {
+      vector_bool mask = UpdateMask<uint32_t>(remaining);
+      vsts(packed, xd, j * lanes, NORM_B32, mask);
+    }
+  }
+}
+
+__aicore_inline__ void BroadcastYCopy(const vBroadcastY &op) {
   __ubuf__ uint8_t *xd = (__ubuf__ uint8_t *)(op.xd);
   __ubuf__ uint8_t *xn = (__ubuf__ uint8_t *)(op.xn);
   uint64_t dst_rs = op.dup_num * op.dup_stride;
@@ -946,6 +1013,20 @@ __aicore_inline__ void BroadcastY(bcodeptr_t pc, uint64_t head) {
     lenburst = (op.dup_num - block_size) * op.dup_stride;
     copy_ubuf_to_ubuf(xd + (block_size * op.dup_stride << 5), xd, 0, op.iter_num, lenburst, dst_rs - lenburst,
                       dst_rs - lenburst);
+  }
+}
+
+__aicore_inline__ void BroadcastY(bcodeptr_t pc, uint64_t head) {
+  vBroadcastY op;
+  vBroadcastY::Decode(pc, head, op);
+  if (op.iter_num == 1 && op.dup_num >= 5 && op.dup_num < 16) {
+    if (op.dup_stride == 1 || op.dup_stride == 2 || op.dup_stride == 4) {
+      BroadcastYPack(op);
+    } else {
+      BroadcastYVF(op);
+    }
+  } else {
+    BroadcastYCopy(op);
   }
 }
 
