@@ -1,0 +1,317 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "C310 VF row-broadcast fusion — design",
+    "subtitle": "Guarded graph rewrite from BroadcastTo inputs to a stride-aware single VF kernel",
+    "output": "rmsnorm-vf-design.html",
+    "visual_preset": "signal-flow",
+    "quality_profile": "showcase",
+    "feedback_links": false
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "graph-input",
+      "type": "frontend",
+      "icon": "none",
+      "label": "Input graph",
+      "sublabel": "BroadcastTo + elementwise ops",
+      "row": 0,
+      "col": 0,
+      "detail": "The pass starts from the normalized vector graph containing compact row statistics, channel vectors and dense x."
+    },
+    {
+      "id": "shape-context",
+      "type": "backend",
+      "icon": "search",
+      "label": "Shape context",
+      "sublabel": "dynamic shape resolved",
+      "row": 2,
+      "col": 0,
+      "detail": "Dynamic-shape graphs are normalized before the row-broadcast layout is checked."
+    },
+    {
+      "id": "normalize",
+      "type": "backend",
+      "icon": "filter",
+      "label": "Normalize + BuildDomain",
+      "sublabel": "establish VF iteration domain",
+      "row": 0,
+      "col": 1
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "icon": "decision",
+      "label": "Row-broadcast guard",
+      "sublabel": "shape compatible · same VF users",
+      "row": 1,
+      "col": 1,
+      "emphasis": true,
+      "detail": "Fold only BroadcastTo inputs whose source shape matches a row scalar or a row-reused vector and whose consumers stay inside the selected VF partition."
+    },
+    {
+      "id": "fallback",
+      "type": "backend",
+      "icon": "failure",
+      "label": "Fallback VM path",
+      "sublabel": "unsupported shape / consumer boundary",
+      "row": 3,
+      "col": 1,
+      "detail": "When the guard fails, the original broadcast materialization remains available."
+    },
+    {
+      "id": "partition",
+      "type": "backend",
+      "icon": "server",
+      "label": "Build VF partition",
+      "sublabel": "inputs · outputs · folded mask",
+      "row": 0,
+      "col": 2,
+      "detail": "The eligible subgraph becomes one VfPartition with external inputs, outputs and a broadcast bit mask."
+    },
+    {
+      "id": "payload",
+      "type": "database",
+      "icon": "none",
+      "label": "VfPayloadLayout",
+      "sublabel": "row offset + input strides",
+      "row": 1,
+      "col": 2,
+      "detail": "The shared host/device layout reserves row fields for width, scalar inputs, rows per group and group stride."
+    },
+    {
+      "id": "rewrite",
+      "type": "backend",
+      "icon": "edit",
+      "label": "Rewrite graph edges",
+      "sublabel": "replace outputs with CustomOp",
+      "row": 2,
+      "col": 2,
+      "detail": "The fused custom op is inserted at a safe point and external consumers are rebound to its outputs."
+    },
+    {
+      "id": "host-emit",
+      "type": "backend",
+      "icon": "terminal",
+      "label": "Host payload emit",
+      "sublabel": "EmitEx + EncodeRows",
+      "row": 0,
+      "col": 3,
+      "detail": "Host code writes compact input addresses and the row-stride metadata consumed by the VF kernel."
+    },
+    {
+      "id": "cce",
+      "type": "backend",
+      "icon": "tool",
+      "label": "CCE source generation",
+      "sublabel": "stride-aware view loads",
+      "row": 1,
+      "col": 3,
+      "detail": "The generated CCE code reads one rstd scalar per row and reuses the gamma vector with row stride zero."
+    },
+    {
+      "id": "static-clone",
+      "type": "backend",
+      "icon": "sync",
+      "label": "Static clone repair",
+      "sublabel": "GraphTracker rewrites",
+      "row": 2,
+      "col": 3,
+      "detail": "Static graph clones replay pass-created input rewrites through static_rewrites_ so fused producers keep their dependencies."
+    },
+    {
+      "id": "vf-kernel",
+      "type": "backend",
+      "icon": "active",
+      "label": "C310 VF kernel",
+      "sublabel": "x dense · rstd row scalar · γ stride 0",
+      "row": 1,
+      "col": 4,
+      "emphasis": true,
+      "detail": "One VF custom kernel performs the elementwise computation while reading compact broadcast sources through the encoded strides."
+    },
+    {
+      "id": "validation",
+      "type": "security",
+      "icon": "success",
+      "label": "Correctness + perf checks",
+      "sublabel": "same output · broadcast count · device median",
+      "row": 3,
+      "col": 4,
+      "detail": "The PR validates numerical equivalence and checks the device-time change for LayerNorm, RMSNorm and Softmax."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Graph analysis and guarded admission",
+      "wraps": [
+        "graph-input",
+        "shape-context",
+        "normalize",
+        "guard",
+        "fallback"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "VF representation + rewrite",
+      "wraps": [
+        "partition",
+        "payload",
+        "rewrite"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Codegen and execution",
+      "wraps": [
+        "host-emit",
+        "cce",
+        "static-clone",
+        "vf-kernel",
+        "validation"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "input-normalize",
+      "from": "graph-input",
+      "to": "normalize",
+      "label": "normalized graph",
+      "variant": "emphasis"
+    },
+    {
+      "id": "shape-guard",
+      "from": "shape-context",
+      "to": "guard",
+      "label": "resolved layout",
+      "variant": "default"
+    },
+    {
+      "id": "normalize-guard",
+      "from": "normalize",
+      "to": "guard",
+      "label": "candidate domain",
+      "variant": "security"
+    },
+    {
+      "id": "guard-partition",
+      "from": "guard",
+      "to": "partition",
+      "label": "eligible VF subgraph",
+      "variant": "emphasis"
+    },
+    {
+      "id": "guard-fallback",
+      "from": "guard",
+      "to": "fallback",
+      "label": "guard fails",
+      "variant": "security"
+    },
+    {
+      "id": "partition-payload",
+      "from": "partition",
+      "to": "payload",
+      "label": "folded input mask",
+      "variant": "emphasis"
+    },
+    {
+      "id": "partition-rewrite",
+      "from": "partition",
+      "to": "rewrite",
+      "label": "fused outputs",
+      "variant": "default"
+    },
+    {
+      "id": "payload-host",
+      "from": "payload",
+      "to": "host-emit",
+      "label": "field offsets",
+      "variant": "emphasis"
+    },
+    {
+      "id": "rewrite-host",
+      "from": "rewrite",
+      "to": "host-emit",
+      "label": "CustomOp metadata",
+      "variant": "default"
+    },
+    {
+      "id": "host-cce",
+      "from": "host-emit",
+      "to": "cce",
+      "label": "row stride fields",
+      "variant": "emphasis"
+    },
+    {
+      "id": "payload-clone",
+      "from": "payload",
+      "to": "static-clone",
+      "label": "clone-safe layout",
+      "variant": "default"
+    },
+    {
+      "id": "cce-kernel",
+      "from": "cce",
+      "to": "vf-kernel",
+      "label": "generated VF code",
+      "variant": "emphasis"
+    },
+    {
+      "id": "clone-kernel",
+      "from": "static-clone",
+      "to": "vf-kernel",
+      "label": "rewritten dependencies",
+      "variant": "default"
+    },
+    {
+      "id": "rewrite-kernel",
+      "from": "rewrite",
+      "to": "vf-kernel",
+      "label": "single custom kernel",
+      "variant": "emphasis"
+    },
+    {
+      "id": "kernel-validation",
+      "from": "vf-kernel",
+      "to": "validation",
+      "label": "output + timing evidence",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "orange",
+      "title": "Admission invariant",
+      "items": [
+        "Only row-compatible BroadcastTo inputs are folded",
+        "All consumers must stay inside the same VF partition",
+        "Unsupported shapes keep the ordinary VM path"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Shared ABI invariant",
+      "items": [
+        "Partition, host EmitEx and CCE generation use one row-field order",
+        "rstd is encoded as one scalar per row",
+        "γ is encoded with row stride zero for cross-row reuse"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Measured outcome",
+      "items": [
+        "Independent VM broadcasts change from 2 to 0 for the RMSNorm case",
+        "Ascend950DT BF16 [12, 2048, 2560] median changes from 112.40 µs to 92.36 µs",
+        "Numerical equivalence is checked in the VF unit tests"
+      ]
+    }
+  ]
+}
