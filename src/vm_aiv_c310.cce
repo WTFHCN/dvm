@@ -16,8 +16,7 @@
 #define _VM_KERNEL_
 #define __VM_ARCH__ 310
 #define TILING_KEY_VAR 0UL
-#include "reg_compute/kernel_reg_compute_maskreg_intf.h"
-#include "reg_compute/kernel_reg_compute_vec_vconv_intf.h"
+#include "reg_compute/kernel_reg_compute_intf.h"
 #include "vm_aiv.h"
 
 using AscendC::RoundMode;
@@ -30,6 +29,9 @@ using AscendC::MicroAPI::MoveMask;
 using AscendC::MicroAPI::RegLayout;
 using AscendC::MicroAPI::SatMode;
 using AscendC::MicroAPI::Truncate;
+
+static constexpr AscendC::Reg::DivSpecificMode kHpDivMode = {
+  AscendC::Reg::MaskMergeMode::ZEROING, true, AscendC::DivAlgo::PRECISION_0ULP_FTZ_TRUE};
 
 // RegTensor<int64_t> -> AscendC::MicroAPI::RegTensor<int64_t, RegTraitNumTwo>
 template <typename T>
@@ -311,6 +313,45 @@ __simt_vf__ inline void GatherLoadSimtPad(__ubuf__ T *dst, __gm__ T *src, __gm__
     }                                                                                                   \
   }
 
+__aicore_inline__ void Fma(bcodeptr_t pc, uint64_t head) {
+  vFma op;
+  vFma::Decode(pc, head, op);
+  auto *lhs = reinterpret_cast<__ubuf__ float *>(op.xn);
+  auto *rhs = reinterpret_cast<__ubuf__ float *>(op.xm);
+  auto *addend = reinterpret_cast<__ubuf__ float *>(static_cast<uintptr_t>(op.operand));
+  auto *dst = reinterpret_cast<__ubuf__ float *>(op.xd);
+  union {
+    uint32_t bits;
+    float value;
+  } scalar;
+  scalar.bits = op.operand;
+  uint32_t count = static_cast<uint32_t>(op.count);
+  const uint32_t width = BlockNum(float);
+  const uint16_t repeat = CeilDiv(count, width);
+  constexpr auto distribution = std::integral_constant<DistVST, DistSTValue<float>()>();
+  __VEC_SCOPE__ {
+    vector_f32 a, b, c;
+    for (uint16_t i = 0; i < repeat; ++i) {
+      vector_bool mask = UpdateMask<float>(count);
+      vlds(a, lhs, i * width, NORM);
+      if (op.mode == vFma::kScalarFactor) {
+        vbr(b, scalar.value);
+        vlds(c, rhs, i * width, NORM);
+      } else {
+        vlds(b, rhs, i * width, NORM);
+        if (op.mode == vFma::kScalarAddend) {
+          vbr(c, scalar.value);
+        } else {
+          vlds(c, addend, i * width, NORM);
+        }
+      }
+      if (op.negate_product) vneg(a, a, mask, MODE_ZEROING);
+      vmadd(a, b, c, mask, MODE_ZEROING);
+      vsts(a, dst, i * width, distribution, mask);
+    }
+  }
+}
+
 DECLARE_BINARY(vadd)
 DECLARE_BINARY(vsub)
 DECLARE_BINARY(vmul)
@@ -336,9 +377,30 @@ DECLARE_BINARYS(vadds)
 DECLARE_BINARYS(vmuls)
 DECLARE_BINARYS(vmaxs)
 DECLARE_BINARYS(vmins)
+DECLARE_BINARYS(vshls)
+DECLARE_BINARYS(vshrs)
 
 DECLARE_BINARYS_EXT(vdiv)
 DECLARE_BINARYS_EXT(vsub)
+DECLARE_BINARYS_EXT(vand)
+DECLARE_BINARYS_EXT(vor)
+
+// Use the same FP32 compensation algorithm as CANN RealDiv.
+template <typename T, typename MergeMode>
+__simd_callee__ __aicore_inline__ void HpDiv(T &dst, T &src0, T &src1, vector_bool &mask, MergeMode) {
+  static_assert(std::is_same<T, RegTensor<float>>::value, "FP32 registers required");
+  AscendC::Reg::RegTensor<float> src0Reg;
+  AscendC::Reg::RegTensor<float> src1Reg;
+  AscendC::Reg::RegTensor<float> dstReg;
+  src0Reg.reg[0] = src0;
+  src1Reg.reg[0] = src1;
+  AscendC::Reg::Div<float, &kHpDivMode, AscendC::Reg::RegTensor<float>>(
+      dstReg, src0Reg, src1Reg, mask);
+  dst.reg[0] = dstReg.reg[0];
+}
+
+DECLARE_BINARY(HpDiv)
+DECLARE_BINARYS_EXT(HpDiv)
 
 template <typename DST_TYPE, typename SRC_TYPE, RoundMode R = RoundMode::CAST_ROUND>
 __aicore_inline__ void CastCount(__ubuf__ DST_TYPE *dst, __ubuf__ SRC_TYPE *src0, uint32_t count) {
@@ -465,6 +527,30 @@ __aicore_inline__ void LogicalNotBool(bcodeptr_t pc, uint64_t head, uint64_t til
   __ubuf__ int8_t *xd = (__ubuf__ int8_t *)(op.xd);
   __ubuf__ int8_t *xn = (__ubuf__ int8_t *)(op.xn);
   vsub_count<int8_t, false>(xd, xn, static_cast<int8_t>(1), op.count);
+}
+
+__aicore_inline__ void Axpy(bcodeptr_t pc, uint64_t head) {
+  vAxpy op;
+  vAxpy::Decode(pc, head, op);
+  auto xd = (__ubuf__ float *)op.xd;
+  auto xn = (__ubuf__ float *)op.xn;
+  auto xm = (__ubuf__ float *)op.xm;
+  float alpha = vAxpy::GetScalar(pc);
+  __VEC_SCOPE__ {
+    vector_f32 accumulator;
+    vector_f32 other;
+    uint32_t count = op.count;
+    uint32_t width = BlockNum(float);
+    uint16_t repeat = CeilDiv(count, width);
+    constexpr auto dist = std::integral_constant<DistVST, DistSTValue<float>()>();
+    for (uint16_t i = 0; i < repeat; ++i) {
+      auto mask = UpdateMask<float>(count);
+      vlds(accumulator, xn, i * width, NORM);
+      vlds(other, xm, i * width, NORM);
+      vaxpy(accumulator, other, alpha, mask, MODE_ZEROING);
+      vsts(accumulator, xd, i * width, dist, mask);
+    }
+  }
 }
 
 #define BINARYS(pc, builtin, head, VTYPE)           \
@@ -656,7 +742,7 @@ __aicore_inline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   ReduceBisectLoop<V_RED_MAX, T>(xd, xn, op.repeat, 1, 0, op.simd_width, (__ubuf__ T *)(op.xd));
   set_vector_mask(0, op.simd_width);
   SetVectorMask(op.simd_width);
-  vcmax_mask(xd, xd, 1, 1, 1);
+  vcmax_mask(xd, xn, 1, 1, 1);
   set_flag(PIPE_V, PIPE_S, EVENT_ID0);
   wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
   __ubuf__ uint32_t *result = (__ubuf__ uint32_t *)(op.xd);
@@ -1887,10 +1973,214 @@ __aicore_inline__ void ViewLoadT(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   }
 }
 
+// Process one index batch in a VF, keeping each group inside an output row.
+template <typename T, bool Slice>
+__aicore_inline__ void GatherBatch(const vGatherLoad &op, __ubuf__ int32_t *indices,
+                                      uint32_t done, uint32_t first_inner, uint32_t batch) {
+  auto out = (__ubuf__ T *)op.xn + vGatherLoad::OutputOffset(op, done);
+  auto src = (__ubuf__ T *)op.src_scratch;
+  const uint32_t inner_size = op.inner_size;
+  const uint32_t gather_dim = op.gather_dim_size;
+  const uint32_t row_step = 64 / inner_size;
+  const uint32_t inner_step = 64 % inner_size;
+  const uint32_t pad_size = op.pad_size;
+  const uint32_t row_size = pad_size ? op.iter_size : batch;
+  const uint32_t first_row_left = pad_size ? row_size - done % row_size : batch;
+  const uint16_t rows = CeilDiv(batch + row_size - first_row_left, row_size);
+  __VEC_SCOPE__ {
+    vector_u32 lane, position, width, row, row_start, inner, index_offset, src_offset;
+    vector_s32 index, adjusted;
+    vector_bool negative, valid, wrapped;
+    vector_bool full = CreateMask<uint32_t>();
+    vci((vector_s32 &)lane, (int32_t)0, INC_ORDER);
+    vbr(width, inner_size);
+    uint32_t used = 0;
+    uint32_t row_left = first_row_left;
+    for (uint16_t r = 0; r < rows; ++r) {
+      uint32_t count = min(batch - used, row_left);
+      const uint16_t repeat = CeilDiv(count, 64u);
+      // Initialize positions once per output row; each full vector advances by 64.
+      vadds(position, lane, first_inner + used, full, MODE_ZEROING);
+      vdiv(row, position, width, full, MODE_ZEROING);
+      vmul(row_start, row, width, full, MODE_ZEROING);
+      vsub(inner, position, row_start, full, MODE_ZEROING);
+      for (uint16_t i = 0; i < repeat; ++i) {
+        const uint32_t lanes = min(count, 64u);
+        vector_bool active = AscendC::MicroAPI::UpdateMask<uint32_t>(count);
+        if constexpr (Slice) {
+          vgather2(index, indices, row, active);
+        } else {
+          vadds(index_offset, lane, used, active, MODE_ZEROING);
+          vgather2(index, indices, index_offset, active);
+        }
+        vcmps_lt(negative, index, 0, active);
+        vadds(adjusted, index, (int32_t)gather_dim, negative, MODE_ZEROING);
+        vsel(index, adjusted, index, negative);
+        vcmps_lt(valid, (vector_u32 &)index, gather_dim, active);
+        vmul(src_offset, (vector_u32 &)index, width, valid, MODE_ZEROING);
+        vadd(src_offset, src_offset, inner, valid, MODE_ZEROING);
+
+        vector_align store;
+        if constexpr (sizeof(T) == 4) {
+          vector_u32 values;
+          vgather2(values, src, src_offset, valid);
+          vstus(store, lanes, values, out, POST_UPDATE);
+        } else {
+          // B16 with 32-bit offsets returns one value in each even halfword.
+          vector_u16 spaced, packed, odd;
+          vgather2_bc(spaced, src, src_offset, valid);
+          vdintlv(packed, odd, spaced, spaced);
+          vstus(store, lanes, packed, out, POST_UPDATE);
+        }
+        vstas(store, out, 0);
+        used += lanes;
+        vadds(inner, inner, inner_step, full, MODE_ZEROING);
+        vcmps_ge(wrapped, inner, inner_size, full);
+        vsub(inner, inner, width, wrapped, MODE_MERGING);
+        if constexpr (Slice) {
+          vadds(row, row, row_step, full, MODE_ZEROING);
+          vadds(row, row, 1u, wrapped, MODE_MERGING);
+        }
+      }
+      out += pad_size;
+      row_left = row_size;
+    }
+  }
+}
+
+// Reuse the same source image across index batches within this outer.
+template <typename T>
+__aicore_inline__ void GatherLoadVector(const vGatherLoad &op, uint64_t base, uint32_t total) {
+  const bool slice = op.gather_mode == vGatherLoad::kSliceGather;
+  auto src = (__ubuf__ T *)op.src_scratch;
+  auto idx = (__ubuf__ int32_t *)op.index_scratch;
+  const uint64_t outer_size = op.gather_size * op.inner_size;
+  const uint64_t src_size = op.gather_dim_size * op.inner_size;
+  uint32_t done = 0;
+  while (done < total) {
+    uint64_t linear = base + done;
+    uint64_t outer = linear / outer_size;
+    uint64_t local = linear % outer_size;
+    uint32_t remaining = min(static_cast<uint64_t>(total - done), outer_size - local);
+    copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)src, (__gm__ uint8_t *)op.from + outer * src_size * sizeof(T),
+                             0, 1, src_size * sizeof(T), 0, 0, false, 0, 0, 0);
+    uint32_t buffer_id = 0;
+    set_flag(PIPE_V, PIPE_MTE2, EVENT_ID6);
+    set_flag(PIPE_V, PIPE_MTE2, EVENT_ID7);
+    while (remaining) {
+      uint32_t inner = local % op.inner_size;
+      uint64_t first = slice ? local / op.inner_size : base + done;
+      const uint64_t batch_capacity = slice ? op.index_capacity * op.inner_size - inner : op.index_capacity;
+      const uint32_t batch = min(static_cast<uint64_t>(remaining), batch_capacity);
+      const uint32_t count = slice ? CeilDiv(batch + inner, static_cast<uint32_t>(op.inner_size)) : batch;
+      auto indices = idx + buffer_id * op.index_capacity;
+      event_t event = event_t(EVENT_ID6 ^ buffer_id);
+      wait_flag(PIPE_V, PIPE_MTE2, event);
+      copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)indices, (__gm__ uint8_t *)((__gm__ int32_t *)op.index + first),
+                               0, 1, count * sizeof(int32_t), 0, 0, false, 0, 0, 0);
+      set_flag(PIPE_MTE2, PIPE_V, event);
+      wait_flag(PIPE_MTE2, PIPE_V, event);
+      if (slice) {
+        GatherBatch<T, true>(op, indices, done, inner, batch);
+      } else {
+        GatherBatch<T, false>(op, indices, done, inner, batch);
+      }
+      set_flag(PIPE_V, PIPE_MTE2, event);
+      buffer_id ^= 1;
+      remaining -= batch;
+      done += batch;
+      local += batch;
+    }
+    // Retire both readers before the next outer overwrites the shared source.
+    wait_flag(PIPE_V, PIPE_MTE2, EVENT_ID6);
+    wait_flag(PIPE_V, PIPE_MTE2, EVENT_ID7);
+  }
+}
+
+// Copy complete inner rows or one within-row tile directly from GM to the output UB.
+template <typename T>
+__aicore_inline__ void GatherLoadBlockCopy(const vGatherLoad &op, uint64_t tile_base, uint32_t total) {
+  auto scratch = (__ubuf__ int32_t *)op.index_scratch;
+  auto dst = (__ubuf__ T *)op.xn;
+  auto src = (__gm__ uint8_t *)op.from;
+  auto indices = (__gm__ int32_t *)op.index;
+  const uint32_t inner = tile_base % op.inner_size;
+  const uint32_t width = min(total, static_cast<uint32_t>(op.inner_size));
+  uint32_t done = 0;
+  while (done < total) {
+    uint64_t slice = (tile_base + done) / op.inner_size;
+    uint32_t gather = slice % op.gather_size;
+    uint64_t outer = slice / op.gather_size;
+    uint32_t count = (total - done) / width;
+    count = min(count, static_cast<uint32_t>(op.index_capacity));
+    count = min(count, static_cast<uint32_t>(op.gather_size) - gather);
+    copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)scratch, (__gm__ uint8_t *)(indices + gather),
+                           0, 1, count * sizeof(int32_t), 0, 0, false, 0, 0, 0);
+    set_flag(PIPE_MTE2, PIPE_S, EVENT_ID7);
+    wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID7);
+    for (uint32_t j = 0; j < count; ++j) {
+      int64_t index = scratch[j];
+      if (index < 0) index += op.gather_dim_size;
+      auto output = dst + vGatherLoad::OutputOffset(op, done + j * width);
+      if (index >= 0 && static_cast<uint64_t>(index) < op.gather_dim_size) {
+        uint64_t offset = (outer * op.gather_dim_size + index) * op.inner_size + inner;
+        copy_gm_to_ubuf_align_v2((__ubuf__ uint8_t *)output, src + offset * sizeof(T),
+                               0, 1, width * sizeof(T), 0, 0, false, 0, 0, 0);
+      } else {
+        set_flag(PIPE_MTE2, PIPE_V, EVENT_ID7);
+        wait_flag(PIPE_MTE2, PIPE_V, EVENT_ID7);
+        set_flag(PIPE_S, PIPE_V, EVENT_ID7);
+        wait_flag(PIPE_S, PIPE_V, EVENT_ID7);
+        VectorDupCount(output, static_cast<T>(0), width);
+        set_flag(PIPE_V, PIPE_MTE2, EVENT_ID7);
+        wait_flag(PIPE_V, PIPE_MTE2, EVENT_ID7);
+      }
+    }
+    // Retire scalar reads before the next index DMA overwrites this scratch.
+    set_flag(PIPE_S, PIPE_MTE2, EVENT_ID7);
+    wait_flag(PIPE_S, PIPE_MTE2, EVENT_ID7);
+    done += count * width;
+  }
+  set_flag(PIPE_S, PIPE_V, EVENT_ID7);
+  wait_flag(PIPE_S, PIPE_V, EVENT_ID7);
+}
+
+template <typename T>
+__aicore_inline__ void GatherLoadSimt(const vGatherLoad &op, uint32_t tile_base, uint32_t total, uint32_t iter_size) {
+  auto dst = (__ubuf__ T *)op.xn;
+  auto src = (__gm__ T *)op.from;
+  auto index = (__gm__ int32_t *)op.index;
+  const uint32_t inner_size = op.inner_size;
+  const uint32_t gather_size = op.gather_size;
+  const uint32_t gather_dim_size = op.gather_dim_size;
+  if (op.pad_size == 0) {
+    if (op.gather_mode == vGatherLoad::kElementGather) {
+      VfCall<GatherLoadSimtNoPad<T, vGatherLoad::kElementGather>>(cce::dim3(kGatherLoadSimtNoPadThreadNum),
+          dst, src, index, tile_base, total, inner_size, gather_size, gather_dim_size);
+    } else {
+      VfCall<GatherLoadSimtNoPad<T, vGatherLoad::kSliceGather>>(cce::dim3(kGatherLoadSimtNoPadThreadNum),
+          dst, src, index, tile_base, total, inner_size, gather_size, gather_dim_size);
+    }
+  } else {
+    const uint32_t pad_size = op.pad_size;
+    if (op.gather_mode == vGatherLoad::kElementGather) {
+      VfCall<GatherLoadSimtPad<T, vGatherLoad::kElementGather>>(cce::dim3(kGatherLoadSimtPadThreadNum),
+          dst, src, index, tile_base, total, iter_size, pad_size, inner_size, gather_size, gather_dim_size);
+    } else {
+      VfCall<GatherLoadSimtPad<T, vGatherLoad::kSliceGather>>(cce::dim3(kGatherLoadSimtPadThreadNum),
+          dst, src, index, tile_base, total, iter_size, pad_size, inner_size, gather_size, gather_dim_size);
+    }
+  }
+}
+
 template <typename T>
 __aicore_inline__ void GatherLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vGatherLoad op;
   vGatherLoad::Decode(pc, head, op);
+  if (op.strategy != vGatherLoad::kSimt) {
+    set_flag(PIPE_V, PIPE_MTE2, EVENT_ID7);
+    wait_flag(PIPE_V, PIPE_MTE2, EVENT_ID7);
+  }
   uint64_t tile_idx = TileIdx(tile);
   if (op.round_rank > 0) {
     tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vGatherLoad::ROUND_OFFSET);
@@ -1909,41 +2199,17 @@ __aicore_inline__ void GatherLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   }
   uint32_t total = body_iter * iter_size;
   uint32_t dup_num = static_cast<uint32_t>(op.body_iter * op.iter_size);
-  uint32_t tile_base = dup_num * static_cast<uint32_t>(tile_idx);
-  if (op.pad_size == 0) {
-    if (op.gather_mode == vGatherLoad::kElementGather) {
-      VfCall<GatherLoadSimtNoPad<T, vGatherLoad::kElementGather>>(cce::dim3(kGatherLoadSimtNoPadThreadNum),
-                                                          (__ubuf__ T *)(op.xn), (__gm__ T *)(op.from),
-                                                          (__gm__ int32_t *)(op.index), tile_base, total,
-                                                          static_cast<uint32_t>(op.inner_size),
-                                                          static_cast<uint32_t>(op.gather_size),
-                                                          static_cast<uint32_t>(op.gather_dim_size));
-    } else {
-      VfCall<GatherLoadSimtNoPad<T, vGatherLoad::kSliceGather>>(cce::dim3(kGatherLoadSimtNoPadThreadNum),
-                                                             (__ubuf__ T *)(op.xn), (__gm__ T *)(op.from),
-                                                             (__gm__ int32_t *)(op.index), tile_base, total,
-                                                             static_cast<uint32_t>(op.inner_size),
-                                                             static_cast<uint32_t>(op.gather_size),
-                                                             static_cast<uint32_t>(op.gather_dim_size));
-    }
-  } else {
-    if (op.gather_mode == vGatherLoad::kElementGather) {
-      VfCall<GatherLoadSimtPad<T, vGatherLoad::kElementGather>>(cce::dim3(kGatherLoadSimtPadThreadNum),
-                                                        (__ubuf__ T *)(op.xn), (__gm__ T *)(op.from),
-                                                        (__gm__ int32_t *)(op.index), tile_base, total, iter_size,
-                                                        static_cast<uint32_t>(op.pad_size),
-                                                        static_cast<uint32_t>(op.inner_size),
-                                                        static_cast<uint32_t>(op.gather_size),
-                                                        static_cast<uint32_t>(op.gather_dim_size));
-    } else {
-      VfCall<GatherLoadSimtPad<T, vGatherLoad::kSliceGather>>(cce::dim3(kGatherLoadSimtPadThreadNum),
-                                                           (__ubuf__ T *)(op.xn), (__gm__ T *)(op.from),
-                                                           (__gm__ int32_t *)(op.index), tile_base, total, iter_size,
-                                                           static_cast<uint32_t>(op.pad_size),
-                                                           static_cast<uint32_t>(op.inner_size),
-                                                           static_cast<uint32_t>(op.gather_size),
-                                                           static_cast<uint32_t>(op.gather_dim_size));
-    }
+  uint64_t base = static_cast<uint64_t>(dup_num) * tile_idx;
+  switch (op.strategy) {
+    case vGatherLoad::kSimt:
+      GatherLoadSimt<T>(op, static_cast<uint32_t>(base), total, iter_size);
+      break;
+    case vGatherLoad::kSimdBlockCopy:
+      GatherLoadBlockCopy<T>(op, base, total);
+      break;
+    case vGatherLoad::kSimdGather:
+      GatherLoadVector<T>(op, base, total);
+      break;
   }
 }
 
@@ -2300,10 +2566,13 @@ TILE_LOOP:
     uint64_t back_wait_mask = IsBeginTile(tile) ? 0 : (1ul << V_HEAD_BACK_WAIT_OFFSET);
     uint64_t back_set_mask = IsEndTile(tile) ? 0 : (1ul << V_HEAD_BACK_SET_OFFSET);
     bcodeptr_t pc = reinterpret_cast<bcodeptr_t >(VA_BCODE_BASE_UB);
-    for (uint64_t head = *pc; head != 0; head = *pc) {
+    uint64_t next_head = *pc;
+    while (next_head != 0) {
+      const uint64_t head = next_head;
       bcodeptr_t op_pc = pc;
       if (head & (0x1ul << V_HEAD_SIMD_FLAG_OFFSET)) {
         pc += (head >> V_HEAD_SIZE_OFFSET) & V_HEAD_SIZE_MASK;
+        next_head = *pc;
         if (head & (0x1ul << V_HEAD_BAR_FLAG_OFFSET)) {
           // pipe_barrier(PIPE_V);
         }
@@ -2326,6 +2595,7 @@ TILE_LOOP:
         }
       } else {
         pc += (head >> V_M_HEAD_SIZE_OFFSET) & V_M_HEAD_SIZE_MASK;
+        next_head = *pc;
         ((OpFunc)(GetFunc(head >> V_HEAD_ID_OFFSET, main_addr)))(op_pc, head, tile);
       }
     }
@@ -2416,6 +2686,7 @@ DEF_DISP_SIMD(V_ADD, BINARY(pc, vadd, head, tile, float))
 DEF_DISP_SIMD(V_SUB, BINARY(pc, vsub, head, tile, float))
 DEF_DISP_SIMD(V_MUL, BINARY(pc, vmul, head, tile, float))
 DEF_DISP_SIMD(V_DIV, BINARY(pc, vdiv, head, tile, float))
+DEF_DISP_SIMD(V_HPDIV, BINARY(pc, HpDiv, head, tile, float))
 DEF_DISP_SIMD(V_MIN, BINARY(pc, vmin, head, tile, float))
 DEF_DISP_SIMD(V_MAX, BINARY(pc, vmax, head, tile, float))
 
@@ -2497,8 +2768,10 @@ DEF_DISP_SIMD(V_CAST_BF16_TO_INT32, (Cast<int32_t, bfloat16_t, RoundMode::CAST_R
 DEF_DISP_SIMD(V_CAST_FP32_TO_BF16, (Cast<bfloat16_t, float, RoundMode::CAST_RINT>(pc, head, tile)))
 
 DEF_DISP_SIMD(V_SDIV, BINARYS_EXT(pc, vdiv, head, float, false))
+DEF_DISP_SIMD(V_SHPDIV, BINARYS_EXT(pc, HpDiv, head, float, false))
 DEF_DISP_SIMD(V_SDIV_FP16, BINARYS_EXT(pc, vdiv, head, half, false))
 DEF_DISP_SIMD(V_DIVS, BINARYS_EXT(pc, vdiv, head, float, true))
+DEF_DISP_SIMD(V_HPDIVS, BINARYS_EXT(pc, HpDiv, head, float, true))
 DEF_DISP_SIMD(V_DIVS_FP16, BINARYS_EXT(pc, vdiv, head, half, true))
 
 DEF_DISP_SIMD(V_ABS_INT32, UNARY(pc, vabs, head, tile, int32_t))
@@ -2523,6 +2796,8 @@ DEF_DISP_SIMD(V_LOGICAL_AND_BOOL, BINARY(pc, vand, head, tile, int8_t))
 DEF_DISP_SIMD(V_LOGICAL_OR_BOOL, BINARY(pc, vor, head, tile, int8_t))
 DEF_DISP_SIMD(V_CMP_BOOL, BinCompare<int8_t>(pc, head, tile))
 DEF_DISP_SIMD(V_CMPS_BOOL, BinCompareS<int8_t>(pc, head, tile))
+DEF_DISP_SIMD(V_AXPY, Axpy(pc, head))
+DEF_DISP_SIMD(V_FMA, Fma(pc, head))
 DEF_DISP_SIMD(V_CUSTOM, Custom(pc, head, tile))
 
 DEF_DISP_VISIT(V_VISIT_MIX, VisitMix)
@@ -2542,6 +2817,12 @@ DEF_DISP_SIMD(V_BROADCAST_S_B64, BroadcastS<int64_t>(pc, head, tile))
 DEF_DISP_SIMD(V_CAST_INT32_TO_INT64, (Cast<int64_t, int32_t>(pc, head, tile)))
 DEF_DISP_SIMD(V_CAST_FP32_TO_INT64, (Cast<int64_t, float, RoundMode::CAST_TRUNC>(pc, head, tile)))
 DEF_DISP_SIMD(V_CAST_INT64_TO_FP32, (Cast<float, int64_t, RoundMode::CAST_TRUNC>(pc, head, tile)))
+DEF_DISP_SIMD(V_BITWISE_ANDS_INT32, BINARYS_EXT(pc, vand, head, int32_t, true))
+DEF_DISP_SIMD(V_BITWISE_ORS_INT32, BINARYS_EXT(pc, vor, head, int32_t, true))
+DEF_DISP_SIMD(V_BITWISE_AND_INT32, BINARY(pc, vand, head, tile, int32_t))
+DEF_DISP_SIMD(V_BITWISE_OR_INT32, BINARY(pc, vor, head, tile, int32_t))
+DEF_DISP_SIMD(V_SHIFT_LEFT_INT32, BINARYS(pc, vshls, head, int32_t))
+DEF_DISP_SIMD(V_SHIFT_RIGHT_INT32, BINARYS(pc, vshrs, head, int32_t))
 
 DEF_DISP_LOAD(V_LOAD_VIEW_X, ViewLoadX(pc, head, tile))
 DEF_DISP_LOAD(V_LOAD_VIEW_TRANS, ViewLoadT(pc, head, tile))
