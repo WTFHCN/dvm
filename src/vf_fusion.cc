@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -46,21 +47,9 @@ namespace dvm::pass {
 
 constexpr int kSameShapeMode = 2;
 
-constexpr char kVfCodegenVersion[] = "c310-vf-v16";
+constexpr char kVfCodegenVersion[] = "c310-vf-v26";
 
 using NodeSet = std::unordered_set<NDObject *>;
-
-// BasicBlock::ToVector is intentionally defined in pass.cc and is only
-// instantiated there.  Keep this pass independent of that implementation
-// detail so vf_fusion.o never introduces a new exported template reference.
-std::vector<NDObject *> CollectObjects(BasicBlock &bb) {
-  std::vector<NDObject *> objects;
-  objects.reserve(bb.size());
-  for (NDObject *it = bb.Begin(); it != bb.End(); it = bb.Next(it)) {
-    objects.push_back(it);
-  }
-  return objects;
-}
 
 NodeIndex IndexObjects(const std::vector<NDObject *> &objects) {
   NodeIndex indices;
@@ -71,20 +60,10 @@ NodeIndex IndexObjects(const std::vector<NDObject *> &objects) {
   return indices;
 }
 
-std::vector<NDObject *> GetInputs(NDObject *obj) {
+std::vector<NDObject *> GetInputList(NDObject *obj) {
   std::vector<NDObject *> inputs;
   obj->ForInput([&inputs](NDObject *input) { inputs.push_back(input); });
   return inputs;
-}
-
-size_t CountInputOccurrences(NDObject *obj, NDObject *input) {
-  size_t count = 0;
-  obj->ForInput([&](NDObject *candidate) {
-    if (candidate == input) {
-      ++count;
-    }
-  });
-  return count;
 }
 
 const char *UnaryIntrinsic(int op);
@@ -94,7 +73,9 @@ const char *CompareScalarIntrinsic(int op);
 
 bool IsSupportedUnary(const UnaryOp *op) { return *UnaryIntrinsic(op->GetOpType()) != '\0'; }
 
-bool IsSupportedBinary(const BinaryOp *op) { return *BinaryIntrinsic(op->GetOpType()) != '\0'; }
+bool IsSupportedBinary(const BinaryOp *op) {
+  return op->GetOpType() == BinaryOp::kAxpy || *BinaryIntrinsic(op->GetOpType()) != '\0';
+}
 
 bool IsSupportedBinaryScalar(const BinaryScalarOp *op) {
   return !op->IsScalarRef() && *BinaryScalarIntrinsic(op->GetOpType()) != '\0';
@@ -104,14 +85,11 @@ bool IsSupportedCompareScalar(const CompareScalarOp *op) {
   return !op->IsScalarRef() && *CompareScalarIntrinsic(op->GetCmpType()) != '\0';
 }
 
+bool IsSupportedBroadcastScalar(const BroadcastScalarOp *op) { return !op->IsScalarRef(); }
+
 bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
-  if (op->type_id_ == kInt64) {
+  if (op->type_id_ == kInt64 || (op->lhs_ && op->lhs_->type_id_ == kInt64)) {
     return false;
-  }
-  for (auto *input : GetInputs(op)) {
-    if (input->type_id_ == kInt64) {
-      return false;
-    }
   }
   const auto type = op->GetObjectType();
   if (!is_dynamic || g_system.vf_fusion_ == kSameShapeMode) {
@@ -122,14 +100,15 @@ bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
         return IsSupportedBinary(static_cast<BinaryOp *>(op));
       case kBinaryS:
         return IsSupportedBinaryScalar(static_cast<BinaryScalarOp *>(op));
-      case kCast:
-        return true;
-      case kCompare:
-        return true;
       case kCompareS:
         return IsSupportedCompareScalar(static_cast<CompareScalarOp *>(op));
+      case kBroadcastS:
+        return IsSupportedBroadcastScalar(static_cast<BroadcastScalarOp *>(op));
+      case kCast:
+      case kCompare:
+      case kFma:
       case kSelect:
-        return GetInputs(op).size() == 3;
+        return true;
       default:
         return false;
     }
@@ -143,6 +122,8 @@ bool IsCapabilityNode(NDObject *op, bool is_dynamic) {
         return true;
       case kCompareS:
         return IsSupportedCompareScalar(static_cast<CompareScalarOp *>(op));
+      case kBroadcastS:
+        return IsSupportedBroadcastScalar(static_cast<BroadcastScalarOp *>(op));
       default:
         return false;
     }
@@ -197,59 +178,51 @@ const char *StoreDistribution(DataType type, size_t max_type_size) {
   return "NORM";
 }
 
-std::optional<std::vector<NDObject *>> StableKahnOrder(BasicBlock &bb) {
-  const auto objects = CollectObjects(bb);
-  NodeSet members(objects.begin(), objects.end());
-  const auto list_indices = IndexObjects(objects);
-  std::unordered_map<NDObject *, size_t> indegree;
-  auto later = [&list_indices](NDObject *lhs, NDObject *rhs) { return list_indices.at(lhs) > list_indices.at(rhs); };
-  std::priority_queue<NDObject *, std::vector<NDObject *>, decltype(later)> ready(later);
-  for (auto *obj : objects) {
-    size_t degree = 0;
-    obj->ForInput([&](NDObject *input) {
-      if (members.count(input) != 0) {
-        ++degree;
-      }
+std::optional<std::vector<NDObject *>> StableKahnOrder(BasicBlock &bb, const std::vector<NDObject *> &objects,
+                                                       const NodeIndex &list_indices) {
+  std::vector<size_t> indegree(objects.size());
+  std::priority_queue<size_t, std::vector<size_t>, std::greater<size_t>> ready;
+  for (size_t i = 0; i < objects.size(); ++i) {
+    objects[i]->ForInput([&](NDObject *input) {
+      indegree[i] += list_indices.count(input);
     });
-    indegree[obj] = degree;
-    if (degree == 0) {
-      ready.push(obj);
+    if (!indegree[i]) {
+      ready.push(i);
     }
   }
 
   std::vector<NDObject *> order;
   order.reserve(objects.size());
   while (!ready.empty()) {
-    auto *obj = ready.top();
+    auto *obj = objects[ready.top()];
     ready.pop();
     order.push_back(obj);
     for (auto *user : bb.GetUsers(obj)) {
-      if (members.count(user) == 0) {
+      auto it = list_indices.find(user);
+      if (it == list_indices.end()) {
         continue;
       }
-      auto &degree = indegree[user];
+      auto &degree = indegree[it->second];
       if (degree == 0) {
         return std::nullopt;
       }
       if (--degree == 0) {
-        ready.push(user);
+        ready.push(it->second);
       }
     }
-  }
-  if (order.size() != objects.size()) {
-    return std::nullopt;
   }
   return order;
 }
 
 VfGraphContext::VfGraphContext(BasicBlock &block) : bb(block) {
-  auto order = StableKahnOrder(bb);
+  const auto objects = bb.ToVector<false>();
+  list_indices = IndexObjects(objects);
+  auto order = StableKahnOrder(bb, objects, list_indices);
   if (!order.has_value()) {
     return;
   }
   topological_order = std::move(*order);
   topological_indices = IndexObjects(topological_order);
-  list_indices = IndexObjects(CollectObjects(bb));
   valid = true;
 }
 
@@ -297,7 +270,7 @@ NDObject *FindSafeInsertionPoint(BasicBlock &bb, const VfPartition &partition, c
 
 NDObject *FindSafeInsertionPoint(BasicBlock &bb, const VfPartition &partition) {
   // Rewrites mutate the list, so only proposal evaluation can use cached indices.
-  return FindSafeInsertionPoint(bb, partition, IndexObjects(CollectObjects(bb)));
+  return FindSafeInsertionPoint(bb, partition, IndexObjects(bb.ToVector<false>()));
 }
 
 struct WorkingPartition {
@@ -323,10 +296,12 @@ bool HasCastBoundaryBetween(const VfGraphContext &graph, const WorkingPartition 
   for (auto *node : partition.nodes) {
     const bool is_upcast = IsUpcast(node);
     const bool is_downcast = IsDowncast(node);
-    for (auto *input : GetInputs(node)) {
-      if (belongs_to_other(input) && (is_upcast || IsDowncast(input))) {
-        return true;
-      }
+    bool has_boundary = false;
+    node->ForInput([&](NDObject *input) {
+      has_boundary = has_boundary || (belongs_to_other(input) && (is_upcast || IsDowncast(input)));
+    });
+    if (has_boundary) {
+      return true;
     }
     for (auto *user : graph.bb.GetUsers(node)) {
       if (belongs_to_other(user) && (is_downcast || IsUpcast(user))) {
@@ -355,11 +330,13 @@ VfPartition BuildPartition(const VfGraphContext &graph, std::vector<NDObject *> 
   NodeSet members(partition.nodes.begin(), partition.nodes.end());
   NodeSet seen_inputs;
   for (auto *node : partition.nodes) {
-    node->ForInput([&](NDObject *input) {
-      if (members.count(input) == 0 && seen_inputs.insert(input).second) {
-        partition.inputs.push_back(input);
-      }
-    });
+    if (node->GetObjectType() != kBroadcastS) {
+      node->ForInput([&](NDObject *input) {
+        if (members.count(input) == 0 && seen_inputs.insert(input).second) {
+          partition.inputs.push_back(input);
+        }
+      });
+    }
     bool has_external_user = false;
     for (auto *user : graph.bb.GetUsers(node)) {
       if (members.count(user) == 0) {
@@ -496,11 +473,12 @@ constexpr std::array<VfIntrinsic, 4> kUnaryIntrinsics = {{
   {kLog, "vln"},
   {kExp, "vexp"},
 }};
-constexpr std::array<VfIntrinsic, 6> kBinaryIntrinsics = {{
+constexpr std::array<VfIntrinsic, 7> kBinaryIntrinsics = {{
   {kAdd, "vadd"},
   {kSub, "vsub"},
   {kMul, "vmul"},
   {kDiv, "vdiv"},
+  {kHpDiv, "HpDiv"},
   {kMaximum, "vmax"},
   {kMinimum, "vmin"},
 }};
@@ -512,11 +490,13 @@ constexpr std::array<VfIntrinsic, 6> kCompareIntrinsics = {{
   {kLess, "vcmp_lt"},
   {kLessEqual, "vcmp_le"},
 }};
-constexpr std::array<VfIntrinsic, 6> kBinaryScalarIntrinsics = {{
+constexpr std::array<VfIntrinsic, 8> kBinaryScalarIntrinsics = {{
   {kAdds, "vadds"},
   {kMuls, "vmuls"},
   {kDivs, "vdiv"},
   {ksDiv, "vdiv"},
+  {kHpDivs, "HpDiv"},
+  {ksHpDiv, "HpDiv"},
   {kMaximums, "vmaxs"},
   {kMinimums, "vmins"},
 }};
@@ -539,9 +519,25 @@ const char *BinaryScalarIntrinsic(int op) { return FindIntrinsic(kBinaryScalarIn
 
 const char *CompareScalarIntrinsic(int op) { return FindIntrinsic(kCompareScalarIntrinsics, op); }
 
-bool IsScalarDivision(int op) { return op == kDivs || op == ksDiv; }
+bool IsScalarDivision(int op) { return op == kDivs || op == ksDiv || op == kHpDivs || op == ksHpDiv; }
+
+bool HasHpDiv(const VfPartition &partition) {
+  return std::any_of(partition.nodes.begin(), partition.nodes.end(), [](NDObject *node) {
+    return node->type_id_ == kFloat32 &&
+           ((node->GetObjectType() == kBinary && static_cast<BinaryOp *>(node)->GetOpType() == kHpDiv) ||
+            (node->GetObjectType() == kBinaryS &&
+             (static_cast<BinaryScalarOp *>(node)->GetOpType() == kHpDivs ||
+              static_cast<BinaryScalarOp *>(node)->GetOpType() == ksHpDiv)));
+  });
+}
 
 std::string FloatLiteral(float value) {
+  if (std::isinf(value)) {
+    return std::signbit(value) ? "(-__builtin_inff())" : "__builtin_inff()";
+  }
+  if (std::isnan(value)) {
+    return "__builtin_nanf(\"\")";
+  }
   std::ostringstream stream;
   stream << std::showpoint << std::setprecision(std::numeric_limits<float>::max_digits10) << value << 'f';
   return stream.str();
@@ -568,6 +564,17 @@ std::string ScalarLiteral(scode_t scalar, DataType type) {
   }
 }
 
+std::string BroadcastScalarLiteral(scode_t scalar, DataType type) {
+  switch (type) {
+    case kFloat16:
+      return FloatLiteral(static_cast<float>(Float16(static_cast<uint16_t>(scalar))));
+    case kBFloat16:
+      return FloatLiteral(static_cast<float>(BFloat16(static_cast<uint16_t>(scalar))));
+    default:
+      return ScalarLiteral(scalar, type);
+  }
+}
+
 uint64_t Fnv1aAppend(uint64_t hash, const std::string &text) {
   for (unsigned char c : text) {
     hash ^= c;
@@ -582,7 +589,14 @@ void AppendNodeAttributes(std::ostringstream &stream, NDObject *node) {
   if (node->GetObjectType() == kUnary) {
     stream << static_cast<UnaryOp *>(node)->GetOpType();
   } else if (node->GetObjectType() == kBinary) {
-    stream << static_cast<BinaryOp *>(node)->GetOpType();
+    const auto *binary = static_cast<BinaryOp *>(node);
+    stream << binary->GetOpType();
+    if (binary->GetOpType() == BinaryOp::kAxpy) {
+      const auto *fma = static_cast<const AxpyOp *>(binary);
+      stream << ':' << fma->GetScalar() << ':' << fma->IsScalarFactor() << ':' << fma->NegateProduct();
+    }
+  } else if (node->GetObjectType() == kFma) {
+    stream << static_cast<FmaOp *>(node)->NegateProduct();
   } else if (node->GetObjectType() == kCompare) {
     stream << static_cast<CompareOp *>(node)->GetCmpType();
   } else if (node->GetObjectType() == kBinaryS) {
@@ -591,6 +605,8 @@ void AppendNodeAttributes(std::ostringstream &stream, NDObject *node) {
   } else if (node->GetObjectType() == kCompareS) {
     const auto *compare = static_cast<CompareScalarOp *>(node);
     stream << compare->GetCmpType() << ':' << compare->GetScalar();
+  } else if (node->GetObjectType() == kBroadcastS) {
+    stream << static_cast<BroadcastScalarOp *>(node)->GetScalar();
   } else if (node->GetObjectType() == kCast) {
     stream << node->lhs_->type_id_ << '>' << node->type_id_;
   }
@@ -602,14 +618,14 @@ void AppendNodeDescriptor(std::ostringstream &stream, NDObject *node,
   stream << node->GetObjectType() << ':' << node->type_id_ << ':';
   AppendNodeAttributes(stream, node);
   stream << '(';
-  for (auto *input : GetInputs(node)) {
+  node->ForInput([&](NDObject *input) {
     if (auto it = input_ids.find(input); it != input_ids.end()) {
       stream << 'i' << it->second;
     } else {
       stream << 'n' << node_ids.at(input);
     }
     stream << ',';
-  }
+  });
   stream << ")|";
 }
 
@@ -761,7 +777,7 @@ VfProgram::VfProgram(const VfPartition &partition, std::string nspace)
       mask_name(std::string("mask_") + mask_suffix) {
   instructions.reserve(partition.nodes.size());
   for (auto *node : partition.nodes) {
-    instructions.push_back({node, GetInputs(node)});
+    instructions.push_back({node, GetInputList(node)});
   }
 }
 
@@ -776,6 +792,11 @@ VfFusionOp::VfFusionOp(const VfPartition &partition, uint64_t func_id)
       xout_data_(this, output_count_ - 1) {
   ASSERT(input_count_ > 0 && output_count_ > 0);
   ASSERT(input_count_ + output_count_ <= VfFusionLimits::kMaxIO);
+  if (!partition.nodes.empty() &&
+      std::all_of(partition.nodes.begin(), partition.nodes.end(),
+                  [](const NDObject *node) { return node->SharedNdd() && node->InplaceProp(); })) {
+    SetFlag(OBJ_FLAG_CUSTOM_ELEMWISE);
+  }
   func_id_ = func_id;
   shape_ = *partition.outputs.front()->shape_ref_;
   if (input_count_ > 2) {
@@ -797,26 +818,32 @@ VfFusionOp::VfFusionOp(const VfPartition &partition, uint64_t func_id)
   if (output_count_ > 1) {
     SetXOut(&xout_data_);
   }
+
+  for (size_t i = 0; i < output_count_; ++i) {
+    const auto out_size = ITEM_SIZE[partition.outputs[i]->type_id_];
+    for (size_t j = 0; j < input_count_; ++j) {
+      if (ITEM_SIZE[partition.inputs[j]->type_id_] >= out_size) {
+        reuse_data_[i].input_mask |= 1u << j;
+      }
+    }
+  }
+  SetReuseTable(reuse_data_);
 }
 
 NDObject *VfFusionOp::Clone(CloneHelper &h) {
   VfPartition partition;
   partition.inputs.reserve(input_count_);
-  partition.inputs.push_back(h.GetClone(lhs_));
-  if (input_count_ > 1) {
-    partition.inputs.push_back(h.GetClone(rhs_));
-  }
-  for (size_t i = 2; i < input_count_; ++i) {
-    partition.inputs.push_back(h.GetClone(xhs_data_.data[i - 2]));
+  for (size_t i = 0; i < input_count_; ++i) {
+    partition.inputs.push_back(h.GetClone(Input(i)));
   }
 
   partition.outputs.reserve(output_count_);
-  partition.outputs.push_back(this);
-  for (int i = 0; i < xout_data_.out_num; ++i) {
-    partition.outputs.push_back(xout_data_.data[i]);
+  for (size_t i = 0; i < output_count_; ++i) {
+    partition.outputs.push_back(Output(i));
   }
 
   auto *clone = new VfFusionOp(partition, func_id_);
+  clone->SetFlag(flags_ & OBJ_FLAG_CUSTOM_ELEMWISE);
   for (int i = 0; i < xout_data_.out_num; ++i) {
     h.SetClone(xout_data_.data[i], clone->xout_data_.data[i]);
   }
@@ -843,11 +870,10 @@ uint64_t VfFusionOp::EmitEx(uint64_t *payload) {
   std::array<uint64_t, kMaxPayloadWords * kPayloadSlotsPerWord> values{};
   size_t field = 0;
   for (size_t i = 0; i < input_count_; ++i) {
-    values[field++] = i == 0 ? lhs_->xbuf_ : i == 1 ? rhs_->xbuf_ : xhs_->data[i - 2]->xbuf_;
+    values[field++] = Input(i)->xbuf_;
   }
-  values[field++] = xbuf_;
-  for (int i = 0; i < xout_data_.out_num; ++i) {
-    values[field++] = xout_data_.data[i]->xbuf_;
+  for (size_t i = 0; i < output_count_; ++i) {
+    values[field++] = Output(i)->xbuf_;
   }
   values[field++] = nd_.stride_back();
   ASSERT(field == payload_.field_count);
@@ -888,6 +914,11 @@ void VfCceInstructionEmitter::Emit(size_t index, const VfInstruction &instructio
     case kCompareS:
       EmitCompareScalar(index, instruction);
       break;
+    case kBroadcastS:
+      break;
+    case kFma:
+      EmitFma(instruction);
+      break;
     case kSelect:
       EmitSelect(index, instruction);
       break;
@@ -905,7 +936,12 @@ void VfCceInstructionEmitter::EmitUnary(const VfInstruction &instruction) const 
 }
 
 void VfCceInstructionEmitter::EmitBinary(const VfInstruction &instruction) const {
-  source_ << "      " << BinaryIntrinsic(static_cast<BinaryOp *>(instruction.node)->GetOpType()) << '('
+  const auto *binary = static_cast<BinaryOp *>(instruction.node);
+  if (binary->GetOpType() == BinaryOp::kAxpy) {
+    EmitFma(instruction);
+    return;
+  }
+  source_ << "      " << BinaryIntrinsic(binary->GetOpType()) << '('
           << Value(instruction.node) << ", " << Value(instruction.inputs[0]) << ", " << Value(instruction.inputs[1])
           << ", " << program_.mask_name << ", MODE_ZEROING);\n";
 }
@@ -913,19 +949,21 @@ void VfCceInstructionEmitter::EmitBinary(const VfInstruction &instruction) const
 void VfCceInstructionEmitter::EmitBinaryScalar(size_t index, const VfInstruction &instruction) const {
   const auto *binary = static_cast<BinaryScalarOp *>(instruction.node);
   const int op_type = binary->GetOpType();
+  auto lhs = Value(instruction.inputs[0]);
+  std::string rhs;
+  const char *intrinsic;
   if (IsScalarDivision(op_type)) {
-    source_ << "      vdiv(" << Value(instruction.node) << ", ";
-    if (op_type == ksDiv) {
-      source_ << "vscalar" << index << ", " << Value(instruction.inputs[0]);
-    } else {
-      source_ << Value(instruction.inputs[0]) << ", vscalar" << index;
+    intrinsic = BinaryScalarIntrinsic(op_type);
+    rhs = "vscalar" + std::to_string(index);
+    if (op_type == ksDiv || op_type == ksHpDiv) {
+      std::swap(lhs, rhs);
     }
-    source_ << ", " << program_.mask_name << ", MODE_ZEROING);\n";
-    return;
+  } else {
+    intrinsic = BinaryScalarIntrinsic(op_type);
+    rhs = ScalarLiteral(binary->GetScalar(), binary->type_id_);
   }
-  const std::string scalar = ScalarLiteral(binary->GetScalar(), instruction.node->type_id_);
-  source_ << "      " << BinaryScalarIntrinsic(op_type) << '(' << Value(instruction.node) << ", "
-          << Value(instruction.inputs[0]) << ", " << scalar << ", " << program_.mask_name << ", MODE_ZEROING);\n";
+  source_ << "      " << intrinsic << '(' << Value(instruction.node) << ", " << lhs << ", " << rhs << ", "
+          << program_.mask_name << ", MODE_ZEROING);\n";
 }
 
 void VfCceInstructionEmitter::EmitCast(size_t index, const VfInstruction &instruction) const {
@@ -980,6 +1018,41 @@ void VfCceInstructionEmitter::EmitCompareScalar(size_t index, const VfInstructio
                     ScalarLiteral(compare->GetScalar(), instruction.node->type_id_));
 }
 
+void VfCceInstructionEmitter::EmitFma(const VfInstruction &instruction) const {
+  if (instruction.node->GetObjectType() == kBinary) {
+    const auto *fma = static_cast<AxpyOp *>(instruction.node);
+    if (fma->IsScalarFactor()) {
+      const auto scalar = fma->GetScalar() ^ (fma->NegateProduct() ? 0x80000000u : 0u);
+      source_ << "      " << Value(instruction.node) << " = " << Value(instruction.inputs[1]) << ";\n";
+      source_ << "      vaxpy(" << Value(instruction.node) << ", " << Value(instruction.inputs[0]) << ", "
+              << ScalarLiteral(scalar, kFloat32) << ", " << program_.mask_name << ", MODE_ZEROING);\n";
+      return;
+    }
+  }
+  auto rhs = Value(instruction.inputs[1]);
+  std::string addend;
+  bool negate_product;
+  if (instruction.node->GetObjectType() == kFma) {
+    addend = Value(instruction.inputs[2]);
+    negate_product = static_cast<FmaOp *>(instruction.node)->NegateProduct();
+  } else {
+    const auto *fma = static_cast<AxpyOp *>(instruction.node);
+    // Keep the scalar in its own register; vmadd takes three vector operands.
+    source_ << "      { vector_f32 fma_scalar; vbr(fma_scalar, "
+            << ScalarLiteral(fma->GetScalar(), kFloat32) << ");\n";
+    addend = "fma_scalar";
+    negate_product = fma->NegateProduct();
+  }
+  const auto &result = Value(instruction.node);
+  source_ << "      " << result << " = " << Value(instruction.inputs[0]) << ";\n";
+  if (negate_product) {
+    source_ << "      vneg(" << result << ", " << result << ", " << program_.mask_name << ", MODE_ZEROING);\n";
+  }
+  source_ << "      vmadd(" << result << ", " << rhs << ", " << addend << ", "
+          << program_.mask_name << ", MODE_ZEROING);\n";
+  if (instruction.node->GetObjectType() != kFma) source_ << "      }\n";
+}
+
 void VfCceInstructionEmitter::EmitSelect(size_t index, const VfInstruction &instruction) const {
   // ForInput order is lhs, rhs, then xhs condition.
   source_ << "      { vector_bool select_pred" << index << "; vcmps_ne(select_pred" << index << ", "
@@ -991,14 +1064,6 @@ void VfCceInstructionEmitter::EmitSelect(size_t index, const VfInstruction &inst
 VfCceSourceEmitter::VfCceSourceEmitter(const VfProgram &program, std::string registration_namespace)
     : program_(program), registration_namespace_(std::move(registration_namespace)) {
   BuildProgramState();
-}
-
-std::string VfCceSourceEmitter::Emit(bool include_preamble) {
-  if (include_preamble) {
-    EmitPreamble();
-  }
-  EmitEntryPoint();
-  return source_.str();
 }
 
 void VfCceSourceEmitter::BuildProgramState() {
@@ -1014,14 +1079,43 @@ void VfCceSourceEmitter::BuildProgramState() {
   }
 }
 
-void VfCceSourceEmitter::EmitPreamble() {
-  source_ << "#define __aicore_inline__ static[aicore] __attribute__((always_inline))\n";
-  source_ << "#include <stdint.h>\n#include <type_traits>\n\n";
+static constexpr char kHpDivSource[] = R"(
+#include "reg_compute/kernel_reg_compute_intf.h"
+static constexpr AscendC::Reg::DivSpecificMode kHpDivMode = {
+    AscendC::Reg::MaskMergeMode::ZEROING, true, AscendC::DivAlgo::PRECISION_0ULP_FTZ_TRUE};
+template <typename MergeMode>
+__aicore_inline__ void HpDiv(vector_f32 &dst, vector_f32 &src0, vector_f32 &src1, vector_bool &mask, MergeMode) {
+  AscendC::Reg::RegTensor<float> dstReg;
+  AscendC::Reg::RegTensor<float> src0Reg;
+  AscendC::Reg::RegTensor<float> src1Reg;
+  src0Reg.reg[0] = src0;
+  src1Reg.reg[0] = src1;
+  AscendC::Reg::Div<float, &kHpDivMode, AscendC::Reg::RegTensor<float>>(dstReg, src0Reg, src1Reg, mask);
+  dst = dstReg.reg[0];
+}
+)";
+
+std::string BuildVfPreamble(const std::string &registration_namespace, bool use_hpdiv) {
+  std::ostringstream source;
+  source << "#define __aicore_inline__ static[aicore] __attribute__((always_inline))\n";
+  source << "#include <stdint.h>\n#include <type_traits>\n\n";
   // CCEC's standalone JIT preamble does not provide vm_aiv.h's helper.
-  source_ << "#ifndef BlockNum\n#define BlockNum(x) (CCE_VL / sizeof(x))\n#endif\n\n";
-  source_ << "template <ROUND R> __aicore_inline__ auto VfRound() { return std::integral_constant<ROUND, R>(); }\n\n";
-  source_ << "extern \"C\" __global__ [aicore] void dvm_custom_" << registration_namespace_
-          << "(uint64_t) { pipe_barrier(PIPE_ALL); }\n\n";
+  source << "#ifndef BlockNum\n#define BlockNum(x) (CCE_VL / sizeof(x))\n#endif\n\n";
+  source << "template <ROUND R> __aicore_inline__ auto VfRound() { return std::integral_constant<ROUND, R>(); }\n\n";
+  source << "extern \"C\" __global__ [aicore] void dvm_custom_" << registration_namespace
+         << "(uint64_t) { pipe_barrier(PIPE_ALL); }\n\n";
+  if (use_hpdiv) {
+    source << kHpDivSource;
+  }
+  return source.str();
+}
+
+std::string VfCceSourceEmitter::Emit(bool include_preamble) {
+  if (include_preamble) {
+    source_ << BuildVfPreamble(registration_namespace_, HasHpDiv(program_.partition));
+  }
+  EmitEntryPoint();
+  return source_.str();
 }
 
 void VfCceSourceEmitter::EmitEntryPoint() {
@@ -1087,6 +1181,12 @@ void VfCceSourceEmitter::EmitDeclarations() {
 void VfCceSourceEmitter::EmitBroadcastConstants() {
   for (size_t i = 0; i < program_.instructions.size(); ++i) {
     const auto &instruction = program_.instructions[i];
+    if (instruction.node->GetObjectType() == kBroadcastS) {
+      const auto *broadcast = static_cast<BroadcastScalarOp *>(instruction.node);
+      source_ << "    vbr(v" << i << ", "
+              << BroadcastScalarLiteral(broadcast->GetScalar(), instruction.node->type_id_) << ");\n";
+      continue;
+    }
     if (instruction.node->GetObjectType() != kBinaryS) {
       continue;
     }
@@ -1140,13 +1240,12 @@ void VfCceSourceEmitter::EmitStores() {
   }
 }
 
-std::string BuildVfBundleCceSource(const std::vector<VfCompileUnit> &units, const std::string &bundle_namespace) {
-  std::string source;
-  bool emit_preamble = true;
+std::string BuildVfBundleCceSource(const std::vector<VfCompileUnit> &units, const std::string &bundle_namespace,
+                                   bool use_hpdiv) {
+  std::string source = BuildVfPreamble(bundle_namespace, use_hpdiv);
   for (const auto &unit : units) {
     const VfProgram program(*unit.partition, unit.nspace);
-    source += VfCceSourceEmitter(program, bundle_namespace).Emit(emit_preamble);
-    emit_preamble = false;
+    source += VfCceSourceEmitter(program, bundle_namespace).Emit(false);
   }
   return source;
 }
@@ -1161,39 +1260,48 @@ VfFusionCompiler::FunctionMap ResolveFunctions(const std::vector<VfCompileUnit> 
   return functions;
 }
 
-void CompileVfSource(const std::string &source_path, const std::string &binary_path) {
-  RunCommand(
-    {
-      "ccec",
-      "-c",
-      "-O2",
-      "--std=c++17",
-      "-Wno-int-to-pointer-cast",
-      "--cce-aicore-only",
-      "--cce-auto-sync=off",
-      "--cce-simd-vf-fusion=true",
-      "-mllvm",
-      "-cce-aicore-stack-size=0x8000",
-      "-mllvm",
-      "-cce-aicore-function-stack-size=0x8000",
-      "-mllvm",
-      "-cce-aicore-addr-transform",
-      "-mllvm",
-      "-cce-aicore-or-combine=false",
-      "-mllvm",
-      "-instcombine-code-sinking=false",
-      "-mllvm",
-      "-cce-aicore-jump-expand=true",
-      "-mllvm",
-      "-cce-aicore-mask-opt=false",
-      "-mllvm",
-      "-cce-aicore-dcci-insert-for-scalar=false",
-      "--cce-aicore-arch=dav-c310-vec",
-      source_path,
-      "-o",
-      binary_path,
-    },
-    "device VF JIT compile failed");
+void CompileVfSource(const std::string &source_path, const std::string &binary_path, bool use_ascendc) {
+  std::vector<std::string> command = {
+    "ccec",
+    "-c",
+    "-O2",
+    "--std=c++17",
+    "-Wno-int-to-pointer-cast",
+    "--cce-aicore-only",
+    "--cce-auto-sync=off",
+    "--cce-simd-vf-fusion=true",
+    "-mllvm",
+    "-cce-aicore-stack-size=0x8000",
+    "-mllvm",
+    "-cce-aicore-function-stack-size=0x8000",
+    "-mllvm",
+    "-cce-aicore-addr-transform",
+    "-mllvm",
+    "-cce-aicore-or-combine=false",
+    "-mllvm",
+    "-instcombine-code-sinking=false",
+    "-mllvm",
+    "-cce-aicore-jump-expand=true",
+    "-mllvm",
+    "-cce-aicore-mask-opt=false",
+    "-mllvm",
+    "-cce-aicore-dcci-insert-for-scalar=false",
+    "--cce-aicore-arch=dav-c310-vec",
+    source_path,
+    "-o",
+    binary_path,
+  };
+  if (use_ascendc) {
+    const char *ascend_home = std::getenv("ASCEND_HOME_PATH");
+    if (ascend_home == nullptr) {
+      DvmException("ASCEND_HOME_PATH must be set for high-precision C310 division");
+    }
+    const std::string home(ascend_home);
+    const auto source_arg = std::find(command.begin(), command.end(), source_path);
+    command.insert(source_arg, {"-I" + home + "/asc", "-I" + home + "/asc/include",
+                                "-I" + home + "/asc/include/basic_api", "-I" + home + "/asc/impl/basic_api"});
+  }
+  RunCommand(command, "device VF JIT compile failed");
 }
 
 VfFusionCompiler::FunctionMap VfFusionCompiler::CompileAndRegister(const std::vector<VfPartition> &partitions) {
@@ -1220,16 +1328,42 @@ VfFusionCompiler::FunctionMap VfFusionCompiler::CompileAndRegister(const std::ve
     DvmException("cannot create VF JIT cache directory");
   }
 
+  struct TempDirGuard {
+    std::filesystem::path dir;
+    ~TempDirGuard() {
+      if (!dir.empty()) {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+      }
+    }
+  };
+
+  std::string tmp_dir_template = (cache_root / ("." + registration_namespace + ".XXXXXX")).string();
+  char *tmp_dir_cstr = mkdtemp(tmp_dir_template.data());
+  if (tmp_dir_cstr == nullptr) {
+    DvmException("cannot create VF JIT temporary directory");
+  }
+  TempDirGuard tmp_dir_guard{std::filesystem::path(tmp_dir_cstr)};
+
+  const auto tmp_prefix = tmp_dir_guard.dir / registration_namespace;
+  const auto tmp_cce_path = tmp_prefix.string() + ".cce";
+  const auto tmp_bin_path = tmp_prefix.string() + ".o";
+  const bool use_hpdiv = std::any_of(partitions.begin(), partitions.end(), HasHpDiv);
+  const auto source = is_bundle ? BuildVfBundleCceSource(units, registration_namespace, use_hpdiv)
+                                : BuildVfCceSource(*units.front().partition, units.front().nspace);
+  if (!WriteFile(tmp_cce_path, source)) {
+    DvmException("cannot write VF JIT source files");
+  }
+  CompileVfSource(tmp_cce_path, tmp_bin_path, use_hpdiv);
+  g_system.RegCustom(registration_namespace, tmp_bin_path);
+
   const auto prefix = cache_root / registration_namespace;
   const auto cce_path = prefix.string() + ".cce";
   const auto bin_path = prefix.string() + ".o";
-  const auto source = is_bundle ? BuildVfBundleCceSource(units, registration_namespace)
-                                : BuildVfCceSource(*units.front().partition, units.front().nspace);
-  if (!WriteFile(cce_path, source)) {
-    DvmException("cannot write VF JIT source files");
-  }
-  CompileVfSource(cce_path, bin_path);
-  g_system.RegCustom(registration_namespace, bin_path);
+  std::filesystem::rename(tmp_cce_path, cce_path, fs_error);
+  fs_error.clear();
+  std::filesystem::rename(tmp_bin_path, bin_path, fs_error);
+
   cache.insert(cache_key);
   return ResolveFunctions(units, registration_namespace);
 }
@@ -1250,9 +1384,13 @@ bool ValidateCustomMetadata(NDObject *custom, const VfPartition &partition) {
       custom->type_id_ != partition.outputs.front()->type_id_) {
     return false;
   }
-  const auto custom_inputs = GetInputs(custom);
-  if (custom_inputs.size() != partition.inputs.size() ||
-      !std::equal(custom_inputs.begin(), custom_inputs.end(), partition.inputs.begin())) {
+  size_t index = 0;
+  bool inputs_match = true;
+  custom->ForInput([&](NDObject *input) {
+    inputs_match = inputs_match && index < partition.inputs.size() && input == partition.inputs[index];
+    ++index;
+  });
+  if (!inputs_match || index != partition.inputs.size()) {
     return false;
   }
   auto *custom_op = static_cast<CustomOp *>(custom);
@@ -1323,30 +1461,15 @@ bool RewritePartition(BasicBlock &bb, const VfPartition &partition, uint64_t fun
     DeleteUnownedCustom(custom);
     return false;
   }
-  NDObject *insert = bb.Insert(insertion_point, custom);
-  for (size_t i = 1; i < replacements.size(); ++i) {
-    NDObject *next = bb.Next(insert);
-    insert = bb.Insert(next, replacements[i]);
+  for (auto *op : replacements) {
+    bb.Insert(insertion_point, op);
   }
 
   NodeSet members(partition.nodes.begin(), partition.nodes.end());
   for (size_t output_index = 0; output_index < partition.outputs.size(); ++output_index) {
     auto *old = partition.outputs[output_index];
     auto *replacement = replacements[output_index];
-    const auto users = bb.GetUsers(old);
-    for (auto *user : users) {
-      if (members.count(user) != 0) {
-        continue;
-      }
-      if (is_dynamic && user->shape_ref_ == old->shape_ref_) {
-        user->shape_ref_ = replacement->shape_ref_;
-      }
-      const auto occurrences = CountInputOccurrences(user, old);
-      for (size_t occurrence = 0; occurrence < occurrences; ++occurrence) {
-        bb.UpdateInput(user, old, replacement);
-        bb.AddUser(replacement, user);
-      }
-    }
+    bb.ReplaceUsesIf(old, replacement, [&](NDObject *user) { return !members.count(user); });
   }
   for (auto it = partition.nodes.rbegin(); it != partition.nodes.rend(); ++it) {
     bb.Erase(*it);
