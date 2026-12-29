@@ -2,9 +2,9 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "C310 VF row-broadcast fusion — design",
-    "subtitle": "Guarded graph rewrite from BroadcastTo inputs to a stride-aware single VF kernel",
-    "output": "rmsnorm-vf-design.html",
+    "title": "C310 VF 行广播融合整体设计",
+    "subtitle": "从图分析、融合准入、VF 重写到 Host/CCE 代码生成与执行",
+    "output": "c310-vf-row-broadcast-design-zh.html",
     "visual_preset": "signal-flow",
     "quality_profile": "showcase",
     "feedback_links": false
@@ -17,28 +17,28 @@
       "id": "graph-input",
       "type": "frontend",
       "icon": "none",
-      "label": "Input graph",
-      "sublabel": "BroadcastTo + elementwise ops",
+      "label": "输入图",
+      "sublabel": "BroadcastTo 与逐元素算子",
       "row": 0,
       "col": 0,
-      "detail": "The pass starts from the normalized vector graph containing compact row statistics, channel vectors and dense x."
+      "detail": "Pass 从归一化后的向量图开始，图中包含行统计量、通道向量和稠密输入 x。"
     },
     {
       "id": "shape-context",
       "type": "backend",
       "icon": "search",
-      "label": "Shape context",
-      "sublabel": "dynamic shape resolved",
+      "label": "Shape 上下文",
+      "sublabel": "动态 Shape 已解析",
       "row": 2,
       "col": 0,
-      "detail": "Dynamic-shape graphs are normalized before the row-broadcast layout is checked."
+      "detail": "检查行广播布局前，先完成动态 Shape 归一化。"
     },
     {
       "id": "normalize",
       "type": "backend",
       "icon": "filter",
-      "label": "Normalize + BuildDomain",
-      "sublabel": "establish VF iteration domain",
+      "label": "归一化并建立迭代域",
+      "sublabel": "确定 VF 迭代域",
       "row": 0,
       "col": 1
     },
@@ -46,109 +46,109 @@
       "id": "guard",
       "type": "security",
       "icon": "decision",
-      "label": "Row-broadcast guard",
-      "sublabel": "shape compatible · same VF users",
+      "label": "行广播准入条件",
+      "sublabel": "Shape 兼容 · VF 用户一致",
       "row": 1,
       "col": 1,
       "emphasis": true,
-      "detail": "Fold only BroadcastTo inputs whose source shape matches a row scalar or a row-reused vector and whose consumers stay inside the selected VF partition."
+      "detail": "仅折叠源 Shape 对应行标量或跨行复用向量、且所有消费者都在同一 VF 分区内的 BroadcastTo 输入。"
     },
     {
       "id": "fallback",
       "type": "backend",
       "icon": "failure",
-      "label": "Fallback VM path",
-      "sublabel": "unsupported shape / consumer boundary",
+      "label": "VM 回退路径",
+      "sublabel": "Shape 不支持或跨消费者边界",
       "row": 3,
       "col": 1,
-      "detail": "When the guard fails, the original broadcast materialization remains available."
+      "detail": "准入条件不满足时，保留原有 Broadcast 物化路径。"
     },
     {
       "id": "partition",
       "type": "backend",
       "icon": "server",
-      "label": "Build VF partition",
-      "sublabel": "inputs · outputs · folded mask",
+      "label": "构建 VF 分区",
+      "sublabel": "输入 · 输出 · 折叠掩码",
       "row": 0,
       "col": 2,
-      "detail": "The eligible subgraph becomes one VfPartition with external inputs, outputs and a broadcast bit mask."
+      "detail": "将满足条件的子图构建为一个 VfPartition，记录外部输入、输出和广播位掩码。"
     },
     {
       "id": "payload",
       "type": "database",
       "icon": "none",
-      "label": "VfPayloadLayout",
-      "sublabel": "row offset + input strides",
+      "label": "VfPayloadLayout 布局",
+      "sublabel": "行偏移 + 输入步长",
       "row": 1,
       "col": 2,
-      "detail": "The shared host/device layout reserves row fields for width, scalar inputs, rows per group and group stride."
+      "detail": "Host 与 Device 共用布局，统一记录宽度、标量输入、每组行数和组步长。"
     },
     {
       "id": "rewrite",
       "type": "backend",
       "icon": "edit",
-      "label": "Rewrite graph edges",
-      "sublabel": "replace outputs with CustomOp",
+      "label": "重写图边",
+      "sublabel": "用 CustomOp 替换输出",
       "row": 2,
       "col": 2,
-      "detail": "The fused custom op is inserted at a safe point and external consumers are rebound to its outputs."
+      "detail": "在安全位置插入融合 CustomOp，并将外部消费者重新绑定到其输出。"
     },
     {
       "id": "host-emit",
       "type": "backend",
       "icon": "terminal",
-      "label": "Host payload emit",
+      "label": "Host 侧生成 payload",
       "sublabel": "EmitEx + EncodeRows",
       "row": 0,
       "col": 3,
-      "detail": "Host code writes compact input addresses and the row-stride metadata consumed by the VF kernel."
+      "detail": "Host 写入紧凑输入地址和 VF kernel 使用的行步长元数据。"
     },
     {
       "id": "cce",
       "type": "backend",
       "icon": "tool",
-      "label": "CCE source generation",
-      "sublabel": "stride-aware view loads",
+      "label": "CCE 源码生成",
+      "sublabel": "按步长读取输入视图",
       "row": 1,
       "col": 3,
-      "detail": "The generated CCE code reads one rstd scalar per row and reuses the gamma vector with row stride zero."
+      "detail": "生成的 CCE 代码每行读取一个 rstd 标量，并以行步长 0 复用 gamma 向量。"
     },
     {
       "id": "static-clone",
       "type": "backend",
       "icon": "sync",
-      "label": "Static clone repair",
-      "sublabel": "GraphTracker rewrites",
+      "label": "静态 Clone 修复",
+      "sublabel": "GraphTracker 重写",
       "row": 2,
       "col": 3,
-      "detail": "Static graph clones replay pass-created input rewrites through static_rewrites_ so fused producers keep their dependencies."
+      "detail": "静态图 Clone 通过 static_rewrites_ 重放 Pass 创建的输入重写，保持融合生产者的依赖关系。"
     },
     {
       "id": "vf-kernel",
       "type": "backend",
       "icon": "active",
       "label": "C310 VF kernel",
-      "sublabel": "x dense · rstd row scalar · γ stride 0",
+      "sublabel": "x 稠密 · rstd 行标量 · γ 行步长 0",
       "row": 1,
       "col": 4,
       "emphasis": true,
-      "detail": "One VF custom kernel performs the elementwise computation while reading compact broadcast sources through the encoded strides."
+      "detail": "一个 VF CustomOp kernel 完成逐元素计算，并按编码步长读取紧凑广播源。"
     },
     {
       "id": "validation",
       "type": "security",
       "icon": "success",
-      "label": "Correctness + perf checks",
-      "sublabel": "same output · broadcast count · device median",
+      "label": "正确性与性能检查",
+      "sublabel": "输出一致 · Broadcast 数量 · 设备中位数",
       "row": 3,
       "col": 4,
-      "detail": "The PR validates numerical equivalence and checks the device-time change for LayerNorm, RMSNorm and Softmax."
+      "detail": "验证 LayerNorm、RMSNorm 和 Softmax 的数值结果，并检查设备耗时变化。"
     }
   ],
   "boundaries": [
     {
       "kind": "region",
-      "label": "Graph analysis and guarded admission",
+      "label": "图分析与准入控制",
       "wraps": [
         "graph-input",
         "shape-context",
@@ -159,7 +159,7 @@
     },
     {
       "kind": "region",
-      "label": "VF representation + rewrite",
+      "label": "VF 表示与图重写",
       "wraps": [
         "partition",
         "payload",
@@ -168,7 +168,7 @@
     },
     {
       "kind": "region",
-      "label": "Codegen and execution",
+      "label": "代码生成与执行",
       "wraps": [
         "host-emit",
         "cce",
@@ -183,134 +183,134 @@
       "id": "input-normalize",
       "from": "graph-input",
       "to": "normalize",
-      "label": "normalized graph",
+      "label": "归一化后的图",
       "variant": "emphasis"
     },
     {
       "id": "shape-guard",
       "from": "shape-context",
       "to": "guard",
-      "label": "resolved layout",
+      "label": "已解析布局",
       "variant": "default"
     },
     {
       "id": "normalize-guard",
       "from": "normalize",
       "to": "guard",
-      "label": "candidate domain",
+      "label": "候选迭代域",
       "variant": "security"
     },
     {
       "id": "guard-partition",
       "from": "guard",
       "to": "partition",
-      "label": "eligible VF subgraph",
+      "label": "满足条件的 VF 子图",
       "variant": "emphasis"
     },
     {
       "id": "guard-fallback",
       "from": "guard",
       "to": "fallback",
-      "label": "guard fails",
+      "label": "准入失败",
       "variant": "security"
     },
     {
       "id": "partition-payload",
       "from": "partition",
       "to": "payload",
-      "label": "folded input mask",
+      "label": "折叠输入掩码",
       "variant": "emphasis"
     },
     {
       "id": "partition-rewrite",
       "from": "partition",
       "to": "rewrite",
-      "label": "fused outputs",
+      "label": "融合输出",
       "variant": "default"
     },
     {
       "id": "payload-host",
       "from": "payload",
       "to": "host-emit",
-      "label": "field offsets",
+      "label": "字段偏移",
       "variant": "emphasis"
     },
     {
       "id": "rewrite-host",
       "from": "rewrite",
       "to": "host-emit",
-      "label": "CustomOp metadata",
+      "label": "CustomOp 元数据",
       "variant": "default"
     },
     {
       "id": "host-cce",
       "from": "host-emit",
       "to": "cce",
-      "label": "row stride fields",
+      "label": "行步长字段",
       "variant": "emphasis"
     },
     {
       "id": "payload-clone",
       "from": "payload",
       "to": "static-clone",
-      "label": "clone-safe layout",
+      "label": "Clone 安全布局",
       "variant": "default"
     },
     {
       "id": "cce-kernel",
       "from": "cce",
       "to": "vf-kernel",
-      "label": "generated VF code",
+      "label": "生成的 VF 代码",
       "variant": "emphasis"
     },
     {
       "id": "clone-kernel",
       "from": "static-clone",
       "to": "vf-kernel",
-      "label": "rewritten dependencies",
+      "label": "重写后的依赖",
       "variant": "default"
     },
     {
       "id": "rewrite-kernel",
       "from": "rewrite",
       "to": "vf-kernel",
-      "label": "single custom kernel",
+      "label": "单个 CustomOp kernel",
       "variant": "emphasis"
     },
     {
       "id": "kernel-validation",
       "from": "vf-kernel",
       "to": "validation",
-      "label": "output + timing evidence",
+      "label": "输出与耗时证据",
       "variant": "emphasis"
     }
   ],
   "cards": [
     {
       "dot": "orange",
-      "title": "Admission invariant",
+      "title": "准入不变量",
       "items": [
-        "Only row-compatible BroadcastTo inputs are folded",
-        "All consumers must stay inside the same VF partition",
-        "Unsupported shapes keep the ordinary VM path"
+        "仅折叠行布局兼容的 BroadcastTo 输入",
+        "所有消费者必须位于同一 VF 分区内",
+        "不支持的 Shape 保留普通 VM 路径"
       ]
     },
     {
       "dot": "cyan",
-      "title": "Shared ABI invariant",
+      "title": "共享 ABI 不变量",
       "items": [
-        "Partition, host EmitEx and CCE generation use one row-field order",
-        "rstd is encoded as one scalar per row",
-        "γ is encoded with row stride zero for cross-row reuse"
+        "分区、Host EmitEx 和 CCE 生成使用同一行字段顺序",
+        "rstd 按每行一个标量编码",
+        "γ 使用行步长 0 编码，实现跨行复用"
       ]
     },
     {
       "dot": "emerald",
-      "title": "Measured outcome",
+      "title": "实测结果",
       "items": [
-        "Independent VM broadcasts change from 2 to 0 for the RMSNorm case",
-        "Ascend950DT BF16 [12, 2048, 2560] median changes from 112.40 µs to 92.36 µs",
-        "Numerical equivalence is checked in the VF unit tests"
+        "LayerNorm [24, 1024, 1600] BF16：129.43 → 93.73 µs，Broadcast 4 → 0",
+        "LayerNorm [18, 1024, 1600] BF16：98.53 → 71.14 µs，Broadcast 4 → 0",
+        "LogSoftmax [5120, 6144] FP32：116.01 → 102.47 µs，Broadcast 1 → 0"
       ]
     }
   ]

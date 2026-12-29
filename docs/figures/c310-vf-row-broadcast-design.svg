@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1750 998" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="signal-flow" data-quality-profile="showcase" data-node-ui="" data-grid-craft="" data-reader-fit="intrinsic-height" data-reader-min-text="10" data-reader-primary-text="14" style="--flow-cycle: 13.695s; width: 1750px; height: 998px; min-width: 0px;" width="1750" height="998" xmlns="http://www.w3.org/2000/svg"><style>
+<svg viewBox="0 0 1589 998" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="signal-flow" data-quality-profile="showcase" data-node-ui="" data-grid-craft="" data-reader-fit="intrinsic-height" data-reader-min-text="10" data-reader-primary-text="14" style="--flow-cycle: 14.579s; width: 1589px; height: 998px; min-width: 0px;" width="1589" height="998" xmlns="http://www.w3.org/2000/svg"><style>
 /*
 JetBrains Mono variable WOFF2 subsets from Google Fonts service revision v24.
 These fixed bytes are shared by the viewer and its SVG/raster exports.
@@ -506,250 +506,250 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-ripple { 
   0% { r: 2px; opacity: var(--flow-peak, 0.6); }
-  9.957%, 100% { r: 20px; opacity: 0; }
+  9.353%, 100% { r: 20px; opacity: 0; }
 }
 @keyframes archify-relay-comet-0 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.157% { opacity: var(--flow-peak, 0.9); }
-  5.785% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.909%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.06% { opacity: var(--flow-peak, 0.9); }
+  5.3% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.296%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-0 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  5.785% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  17.733%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.3% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  16.524%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-1 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  10.407% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  12.531%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  10.399% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  12.394%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-1 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  10.407% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  22.355%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  10.399% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  21.623%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-2 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.115% { opacity: var(--flow-peak, 0.9); }
-  5.576% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.7%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.048% { opacity: var(--flow-peak, 0.9); }
+  5.238% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.233%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-2 { 
-  0%, 1.673% { opacity: 0; }
-  5.576% { opacity: var(--flow-peak, 0.3); }
-  17.525%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 1.571% { opacity: 0; }
+  5.238% { opacity: var(--flow-peak, 0.3); }
+  16.462%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-3 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  11.804% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  13.929%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  14.94% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  16.936%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-3 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  11.804% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.753%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  14.94% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  26.164%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-4 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  11.285% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  13.409%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  10.6% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  12.596%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-4 { 
-  0%, 3.385% { opacity: 0; }
-  11.285% { opacity: var(--flow-peak, 0.3); }
-  23.233%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 3.18% { opacity: 0; }
+  10.6% { opacity: var(--flow-peak, 0.3); }
+  21.824%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-5 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.115% { opacity: var(--flow-peak, 0.9); }
-  5.576% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.7%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.048% { opacity: var(--flow-peak, 0.9); }
+  5.238% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.233%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-5 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  5.576% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  17.525%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.238% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  16.462%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-6 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  19.861% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  21.985%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  18.707% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.702%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-6 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  19.861% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  31.81%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  18.707% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  29.93%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-7 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  11.804% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  13.929%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  11.025% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  13.02%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-7 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  11.804% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.753%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  11.025% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.249%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-8 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  17.399% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  19.524%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  18.707% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.702%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-8 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  17.399% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  29.348%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  18.707% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  29.93%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-9 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.115% { opacity: var(--flow-peak, 0.9); }
-  5.576% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  7.7%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.048% { opacity: var(--flow-peak, 0.9); }
+  5.238% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.233%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-9 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  5.576% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  17.525%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.238% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  16.462%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-10 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  11.381% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  13.505%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  13.516% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  15.511%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-10 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  11.381% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.33%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  13.516% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  24.74%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-11 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  15.262% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  17.386%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.048% { opacity: var(--flow-peak, 0.9); }
+  5.238% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  7.233%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-11 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  15.262% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  27.211%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  5.238% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  16.462%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-12 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  12.373% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  14.498%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  16.056% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  18.051%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-12 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  12.373% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  24.322%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  16.056% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  27.279%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-13 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  19.914% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  22.039%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  18.707% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  20.702%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-13 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  19.914% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  31.863%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  18.707% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  29.93%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-14 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.593% { opacity: var(--flow-peak, 0.9); }
-  11.285% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  13.409%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.497% { opacity: var(--flow-peak, 0.9); }
+  11.757% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  13.752%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-14 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  11.285% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.233%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  11.757% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  22.98%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-node-0 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
-  1.593%, 5.576% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  15.932% { filter: var(--ambient-node-base-filter, none); }
+  1.497%, 5.238% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  14.965% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-1 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
-  1.593%, 5.576% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  15.932% { filter: var(--ambient-node-base-filter, none); }
+  1.497%, 5.238% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  14.965% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-2 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  5.785% { filter: var(--ambient-node-base-filter, none); }
-  7.378%, 11.361% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  21.716% { filter: var(--ambient-node-base-filter, none); }
+  5.3% { filter: var(--ambient-node-base-filter, none); }
+  6.797%, 10.538% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  20.265% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-3 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  10.407% { filter: var(--ambient-node-base-filter, none); }
-  12%, 15.983% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  26.338% { filter: var(--ambient-node-base-filter, none); }
+  10.399% { filter: var(--ambient-node-base-filter, none); }
+  11.896%, 15.637% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  25.364% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-4 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  23.539% { filter: var(--ambient-node-base-filter, none); }
-  25.132%, 29.115% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  39.47% { filter: var(--ambient-node-base-filter, none); }
+  26.586% { filter: var(--ambient-node-base-filter, none); }
+  28.083%, 31.824% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  41.551% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-5 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  23.019% { filter: var(--ambient-node-base-filter, none); }
-  24.612%, 28.595% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  38.951% { filter: var(--ambient-node-base-filter, none); }
+  22.246% { filter: var(--ambient-node-base-filter, none); }
+  23.743%, 27.484% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  37.212% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-6 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  30.442% { filter: var(--ambient-node-base-filter, none); }
-  32.036%, 36.018% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  46.374% { filter: var(--ambient-node-base-filter, none); }
+  33.071% { filter: var(--ambient-node-base-filter, none); }
+  34.568%, 38.309% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  48.036% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-7 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  44.727% { filter: var(--ambient-node-base-filter, none); }
-  46.32%, 50.303% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  60.659% { filter: var(--ambient-node-base-filter, none); }
+  46.54% { filter: var(--ambient-node-base-filter, none); }
+  48.036%, 51.778% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  61.505% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-8 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  43.574% { filter: var(--ambient-node-base-filter, none); }
-  45.168%, 49.15% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  59.506% { filter: var(--ambient-node-base-filter, none); }
+  45.343% { filter: var(--ambient-node-base-filter, none); }
+  46.84%, 50.581% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  60.308% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-9 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  43.151% { filter: var(--ambient-node-base-filter, none); }
-  44.744%, 48.727% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  59.083% { filter: var(--ambient-node-base-filter, none); }
+  47.834% { filter: var(--ambient-node-base-filter, none); }
+  49.331%, 53.072% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  62.799% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-10 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  56.852% { filter: var(--ambient-node-base-filter, none); }
-  58.445%, 62.428% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  72.784% { filter: var(--ambient-node-base-filter, none); }
+  51.828% { filter: var(--ambient-node-base-filter, none); }
+  53.325%, 57.066% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  66.793% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-11 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  50.478% { filter: var(--ambient-node-base-filter, none); }
-  52.071%, 56.054% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  66.41% { filter: var(--ambient-node-base-filter, none); }
+  58.313% { filter: var(--ambient-node-base-filter, none); }
+  59.81%, 63.551% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  73.278% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-12 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  69.465% { filter: var(--ambient-node-base-filter, none); }
-  71.058%, 75.041% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  85.396% { filter: var(--ambient-node-base-filter, none); }
+  71.317% { filter: var(--ambient-node-base-filter, none); }
+  72.813%, 76.554% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  86.282% { filter: var(--ambient-node-base-filter, none); }
 }
 svg[data-node-ui] [data-node-id] &gt; rect:not(.c-mask) { stroke-width: 1.25px; }
 :is([data-theme="dark"] svg[data-node-ui], svg[data-node-ui][data-theme="dark"]) [data-node-id] &gt; rect:not(.c-mask).c-frontend { fill: color-mix(in srgb, var(--frontend-stroke) 13%, var(--mask)); stroke: color-mix(in srgb, var(--frontend-stroke) 72%, var(--mask)); }
@@ -816,14 +816,14 @@ svg[data-node-ui][data-grid-craft]:is([data-preset="classic"], [data-preset="sig
 :is([data-theme="dark"] svg[data-node-ui][data-grid-craft]:is([data-preset="classic"], [data-preset="signal-flow"]), svg[data-node-ui][data-grid-craft]:is([data-preset="classic"], [data-preset="signal-flow"])[data-theme="dark"]) g[data-edge-from] &gt; text.t-edge-default { fill: rgb(226, 232, 240); }
 :is([data-theme="dark"] svg[data-node-ui][data-grid-craft]:is([data-preset="classic"], [data-preset="signal-flow"]), svg[data-node-ui][data-grid-craft]:is([data-preset="classic"], [data-preset="signal-flow"])[data-theme="dark"]) [data-legend] g[data-legend-semantic-kind] &gt; text { fill: rgb(203, 213, 225); font-size: 11.5px; }
 svg[data-node-ui][data-grid-craft] .grid-footer-rule { stroke: var(--panel-border); stroke-width: 1px; opacity: 0.85; }
-svg[data-node-ui] [data-legend] text { font-size: 13.1px; }
-svg[data-node-ui] [data-legend] &gt; text { font-size: 13.1px; }
+svg[data-node-ui] [data-legend] text { font-size: 11.9px; }
+svg[data-node-ui] [data-legend] &gt; text { font-size: 12px; }
 :root, svg { --bg: #030711; --grid: #15233a; --canvas-dot: rgba(148,163,184,0.16); --text: #f5fbff; --text-muted: #9eb0c7; --text-dim: #52667f; --text-faint: #7890ad; --text-heading: color-mix(in srgb,#9eb0c7 70%,#f5fbff); --panel: rgba(6,14,28,0.78); --panel-border: #1d3350; --lane-fill: rgba(9,22,40,0.5); --lane-stroke: #2c4564; --arrow: #7890ad; --arrow-emphasis: #2dd4bf; --arrow-security: #fda4af; --arrow-dashed: #c4b5fd; --edge-label: #7890ad; --mask: #07101e; --sigil-fill-mix: 26%; --sigil-stroke-mix: 98%; --frontend-fill: rgba(6,182,212,0.14); --frontend-stroke: #67e8f9; --backend-fill: rgba(16,185,129,0.14); --backend-stroke: #5eead4; --database-fill: rgba(139,92,246,0.16); --database-stroke: #c4b5fd; --cloud-fill: rgba(245,158,11,0.13); --cloud-stroke: #fcd34d; --security-fill: rgba(244,63,94,0.13); --security-stroke: #fda4af; --messagebus-fill: rgba(249,115,22,0.13); --messagebus-stroke: #fdba74; --external-fill: rgba(71,85,105,0.24); --external-stroke: #a5b4c7; --frontend-card-fill: rgba(6,182,212,0.14); --backend-card-fill: rgba(16,185,129,0.14); --database-card-fill: rgba(139,92,246,0.16); --cloud-card-fill: rgba(245,158,11,0.13); --security-card-fill: rgba(244,63,94,0.13); --messagebus-card-fill: rgba(249,115,22,0.13); --external-card-fill: rgba(71,85,105,0.24); --toolbar-bg: rgba(7,16,30,0.86); --toolbar-border: #29415f; --toolbar-text: #e2e8f0; --toolbar-hover: rgba(15,23,42,0.95); --toolbar-menu-bg: #07101e; --reader-accent: #067e95; --sketch-region-fill: ; --sketch-region-stroke: ; --sketch-sg-fill: ; --sketch-sg-stroke: ; --sketch-hachure-opacity: ; --sketch-hachure-fill-opacity: ; --sketch-hachure-extra-display: ; --sketch-hachure-extra-fill-opacity: ; --sketch-edge-width: ; --sketch-soft-shadow-color: ; --sketch-soft-shadow-opacity: ; --sketch-shadow: ; --sketch-ink: ; --archify-active-label-clip: ; --archify-read-pill: ; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
 @media (prefers-color-scheme: light) { :root, svg { --bg: #f4f9fc; --grid: #d4e5ee; --canvas-dot: #e2e7ec; --text: #102638; --text-muted: #587287; --text-dim: #8aa2b4; --text-faint: #5d778a; --text-heading: color-mix(in srgb,#587287 70%,#102638); --panel: rgba(255,255,255,0.82); --panel-border: #bfd5e2; --lane-fill: rgba(232,243,248,0.62); --lane-stroke: #a9c5d5; --arrow: #7b97aa; --arrow-emphasis: #0d9488; --arrow-security: #c53a59; --arrow-dashed: #7254c7; --edge-label: #587287; --mask: #ffffff; --sigil-fill-mix: 13%; --sigil-stroke-mix: 90%; --frontend-fill: rgba(6,182,212,0.09); --frontend-stroke: #0789a1; --backend-fill: rgba(5,150,105,0.09); --backend-stroke: #087f69; --database-fill: rgba(124,58,237,0.09); --database-stroke: #7254c7; --cloud-fill: rgba(217,119,6,0.08); --cloud-stroke: #b9670b; --security-fill: rgba(225,29,72,0.08); --security-stroke: #c53a59; --messagebus-fill: rgba(234,88,12,0.08); --messagebus-stroke: #c65f27; --external-fill: rgba(100,116,139,0.1); --external-stroke: #607a8c; --frontend-card-fill: color-mix(in srgb,#0789a1 6%,#ffffff); --backend-card-fill: color-mix(in srgb,#087f69 6%,#ffffff); --database-card-fill: color-mix(in srgb,#7254c7 5%,#ffffff); --cloud-card-fill: color-mix(in srgb,#b9670b 5%,#ffffff); --security-card-fill: color-mix(in srgb,#c53a59 5%,#ffffff); --messagebus-card-fill: color-mix(in srgb,#c65f27 6%,#ffffff); --external-card-fill: color-mix(in srgb,#607a8c 6%,#ffffff); --toolbar-bg: rgba(255,255,255,0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #067e95; --sketch-region-fill: ; --sketch-region-stroke: ; --sketch-sg-fill: ; --sketch-sg-stroke: ; --sketch-hachure-opacity: ; --sketch-hachure-fill-opacity: ; --sketch-hachure-extra-display: ; --sketch-hachure-extra-fill-opacity: ; --sketch-edge-width: ; --sketch-soft-shadow-color: ; --sketch-soft-shadow-opacity: ; --sketch-shadow: ; --sketch-ink: ; --archify-active-label-clip: ; --archify-read-pill: ; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; } }
 svg[data-theme="light"] { --bg: #f4f9fc; --grid: #d4e5ee; --canvas-dot: #e2e7ec; --text: #102638; --text-muted: #587287; --text-dim: #8aa2b4; --text-faint: #5d778a; --text-heading: color-mix(in srgb,#587287 70%,#102638); --panel: rgba(255,255,255,0.82); --panel-border: #bfd5e2; --lane-fill: rgba(232,243,248,0.62); --lane-stroke: #a9c5d5; --arrow: #7b97aa; --arrow-emphasis: #0d9488; --arrow-security: #c53a59; --arrow-dashed: #7254c7; --edge-label: #587287; --mask: #ffffff; --sigil-fill-mix: 13%; --sigil-stroke-mix: 90%; --frontend-fill: rgba(6,182,212,0.09); --frontend-stroke: #0789a1; --backend-fill: rgba(5,150,105,0.09); --backend-stroke: #087f69; --database-fill: rgba(124,58,237,0.09); --database-stroke: #7254c7; --cloud-fill: rgba(217,119,6,0.08); --cloud-stroke: #b9670b; --security-fill: rgba(225,29,72,0.08); --security-stroke: #c53a59; --messagebus-fill: rgba(234,88,12,0.08); --messagebus-stroke: #c65f27; --external-fill: rgba(100,116,139,0.1); --external-stroke: #607a8c; --frontend-card-fill: color-mix(in srgb,#0789a1 6%,#ffffff); --backend-card-fill: color-mix(in srgb,#087f69 6%,#ffffff); --database-card-fill: color-mix(in srgb,#7254c7 5%,#ffffff); --cloud-card-fill: color-mix(in srgb,#b9670b 5%,#ffffff); --security-card-fill: color-mix(in srgb,#c53a59 5%,#ffffff); --messagebus-card-fill: color-mix(in srgb,#c65f27 6%,#ffffff); --external-card-fill: color-mix(in srgb,#607a8c 6%,#ffffff); --toolbar-bg: rgba(255,255,255,0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #067e95; --sketch-region-fill: ; --sketch-region-stroke: ; --sketch-sg-fill: ; --sketch-sg-stroke: ; --sketch-hachure-opacity: ; --sketch-hachure-fill-opacity: ; --sketch-hachure-extra-display: ; --sketch-hachure-extra-fill-opacity: ; --sketch-edge-width: ; --sketch-soft-shadow-color: ; --sketch-soft-shadow-opacity: ; --sketch-shadow: ; --sketch-ink: ; --archify-active-label-clip: ; --archify-read-pill: ; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
 svg[data-theme="dark"] { --bg: #030711; --grid: #15233a; --canvas-dot: rgba(148,163,184,0.16); --text: #f5fbff; --text-muted: #9eb0c7; --text-dim: #52667f; --text-faint: #7890ad; --text-heading: color-mix(in srgb,#9eb0c7 70%,#f5fbff); --panel: rgba(6,14,28,0.78); --panel-border: #1d3350; --lane-fill: rgba(9,22,40,0.5); --lane-stroke: #2c4564; --arrow: #7890ad; --arrow-emphasis: #2dd4bf; --arrow-security: #fda4af; --arrow-dashed: #c4b5fd; --edge-label: #7890ad; --mask: #07101e; --sigil-fill-mix: 26%; --sigil-stroke-mix: 98%; --frontend-fill: rgba(6,182,212,0.14); --frontend-stroke: #67e8f9; --backend-fill: rgba(16,185,129,0.14); --backend-stroke: #5eead4; --database-fill: rgba(139,92,246,0.16); --database-stroke: #c4b5fd; --cloud-fill: rgba(245,158,11,0.13); --cloud-stroke: #fcd34d; --security-fill: rgba(244,63,94,0.13); --security-stroke: #fda4af; --messagebus-fill: rgba(249,115,22,0.13); --messagebus-stroke: #fdba74; --external-fill: rgba(71,85,105,0.24); --external-stroke: #a5b4c7; --frontend-card-fill: rgba(6,182,212,0.14); --backend-card-fill: rgba(16,185,129,0.14); --database-card-fill: rgba(139,92,246,0.16); --cloud-card-fill: rgba(245,158,11,0.13); --security-card-fill: rgba(244,63,94,0.13); --messagebus-card-fill: rgba(249,115,22,0.13); --external-card-fill: rgba(71,85,105,0.24); --toolbar-bg: rgba(7,16,30,0.86); --toolbar-border: #29415f; --toolbar-text: #e2e8f0; --toolbar-hover: rgba(15,23,42,0.95); --toolbar-menu-bg: #07101e; --reader-accent: #067e95; --sketch-region-fill: ; --sketch-region-stroke: ; --sketch-sg-fill: ; --sketch-sg-stroke: ; --sketch-hachure-opacity: ; --sketch-hachure-fill-opacity: ; --sketch-hachure-extra-display: ; --sketch-hachure-extra-fill-opacity: ; --sketch-edge-width: ; --sketch-soft-shadow-color: ; --sketch-soft-shadow-opacity: ; --sketch-shadow: ; --sketch-ink: ; --archify-active-label-clip: ; --archify-read-pill: ; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
 rect.c-bg-rect { fill: var(--bg); }
-</style><rect x="0" y="0" width="1750" height="998" class="c-bg-rect"/><metadata id="archify-software-notices">NOTICE
+</style><rect x="0" y="0" width="1589" height="998" class="c-bg-rect"/><metadata id="archify-software-notices">NOTICE
 Archify
 Copyright (c) 2026 tt-a1i (Archify)
 Copyright (c) 2025 Cocoon AI
@@ -1201,20 +1201,20 @@ The Atlas 3D view includes the unmodified minified build of
 License. It is embedded in the analysis page and runs only when Atlas 3D is
 opened. The complete license is preserved in
 `modules/code-analysis/overlay/vendor/THREE-LICENSE.txt` in the packaged Skill.</metadata>
-        <title id="archify-diagram-title">C310 VF row-broadcast fusion — design</title>
-        <desc id="archify-diagram-description">Guarded graph rewrite from BroadcastTo inputs to a stride-aware single VF kernel
-graph-input · Input graph — The pass starts from the normalized vector graph containing compact row statistics, channel vectors and dense x.
-shape-context · Shape context — Dynamic-shape graphs are normalized before the row-broadcast layout is checked.
-guard · Row-broadcast guard — Fold only BroadcastTo inputs whose source shape matches a row scalar or a row-reused vector and whose consumers stay inside the selected VF partition.
-fallback · Fallback VM path — When the guard fails, the original broadcast materialization remains available.
-partition · Build VF partition — The eligible subgraph becomes one VfPartition with external inputs, outputs and a broadcast bit mask.
-payload · VfPayloadLayout — The shared host/device layout reserves row fields for width, scalar inputs, rows per group and group stride.
-rewrite · Rewrite graph edges — The fused custom op is inserted at a safe point and external consumers are rebound to its outputs.
-host-emit · Host payload emit — Host code writes compact input addresses and the row-stride metadata consumed by the VF kernel.
-cce · CCE source generation — The generated CCE code reads one rstd scalar per row and reuses the gamma vector with row stride zero.
-static-clone · Static clone repair — Static graph clones replay pass-created input rewrites through static_rewrites_ so fused producers keep their dependencies.
-vf-kernel · C310 VF kernel — One VF custom kernel performs the elementwise computation while reading compact broadcast sources through the encoded strides.
-validation · Correctness + perf checks — The PR validates numerical equivalence and checks the device-time change for LayerNorm, RMSNorm and Softmax.</desc>
+        <title id="archify-diagram-title">C310 VF 行广播融合整体设计</title>
+        <desc id="archify-diagram-description">从图分析、融合准入、VF 重写到 Host/CCE 代码生成与执行
+graph-input · 输入图 — Pass 从归一化后的向量图开始，图中包含行统计量、通道向量和稠密输入 x。
+shape-context · Shape 上下文 — 检查行广播布局前，先完成动态 Shape 归一化。
+guard · 行广播准入条件 — 仅折叠源 Shape 对应行标量或跨行复用向量、且所有消费者都在同一 VF 分区内的 BroadcastTo 输入。
+fallback · VM 回退路径 — 准入条件不满足时，保留原有 Broadcast 物化路径。
+partition · 构建 VF 分区 — 将满足条件的子图构建为一个 VfPartition，记录外部输入、输出和广播位掩码。
+payload · VfPayloadLayout 布局 — Host 与 Device 共用布局，统一记录宽度、标量输入、每组行数和组步长。
+rewrite · 重写图边 — 在安全位置插入融合 CustomOp，并将外部消费者重新绑定到其输出。
+host-emit · Host 侧生成 payload — Host 写入紧凑输入地址和 VF kernel 使用的行步长元数据。
+cce · CCE 源码生成 — 生成的 CCE 代码每行读取一个 rstd 标量，并以行步长 0 复用 gamma 向量。
+static-clone · 静态 Clone 修复 — 静态图 Clone 通过 static_rewrites_ 重放 Pass 创建的输入重写，保持融合生产者的依赖关系。
+vf-kernel · C310 VF kernel — 一个 VF CustomOp kernel 完成逐元素计算，并按编码步长读取紧凑广播源。
+validation · 正确性与性能检查 — 验证 LayerNorm、RMSNorm 和 Softmax 的数值结果，并检查设备耗时变化。</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -1314,300 +1314,300 @@ validation · Correctness + perf checks — The PR validates numerical equivalen
           :is([data-theme="dark"] svg[data-node-ui][data-grid-craft]:is([data-preset="classic"], [data-preset="signal-flow"]), svg[data-node-ui][data-grid-craft]:is([data-preset="classic"], [data-preset="signal-flow"])[data-theme="dark"]) [data-legend] g[data-legend-semantic-kind] &gt; text { fill: #cbd5e1; font-size: 11.5px; }
           svg[data-node-ui][data-grid-craft] .grid-footer-rule { stroke: var(--panel-border); stroke-width: 1px; opacity: .85; }
         </style>
-        <style>svg[data-node-ui] [data-legend] text { font-size: 13.1px } svg[data-node-ui] [data-legend] &gt; text { font-size: 13.1px }</style>
+        <style>svg[data-node-ui] [data-legend] text { font-size: 11.9px } svg[data-node-ui] [data-legend] &gt; text { font-size: 12px }</style>
 
         <!-- Background Grid -->
         <rect width="100%" height="100%" fill="url(#grid)"/>
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Graph analysis and guarded admission" data-frame-tone="cloud" x="22" y="38" width="612" height="562" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="图分析与准入控制" data-frame-tone="cloud" x="22" y="38" width="551" height="562" rx="12" class="c-region" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="1" data-composition-frame-label="VF representation + rewrite" data-frame-tone="cloud" x="716" y="38" width="267" height="394" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="1" data-composition-frame-label="VF 表示与图重写" data-frame-tone="cloud" x="655" y="38" width="269" height="394" rx="12" class="c-region" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="Codegen and execution" data-frame-tone="cloud" x="1065" y="38" width="663" height="562" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="2" data-composition-frame-label="代码生成与执行" data-frame-tone="cloud" x="1006" y="38" width="561" height="562" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
-          <path data-graph-role="automatic-crossover-underlay" d="M 238 99 L 360 99" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="graph-input" data-edge-to="normalize" data-edge-label="normalized graph" data-edge-key="0" data-edge-id="input-normalize" data-composition-points="238,99;360,99" data-composition-crossover="halo" data-composition-independent="true" d="M 238 99 L 360 99" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 238 99 L 357 99" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="graph-input" data-edge-to="normalize" data-edge-label="归一化后的图" data-edge-key="0" data-edge-id="input-normalize" data-composition-points="238,99;357,99" data-composition-crossover="halo" data-composition-independent="true" d="M 238 99 L 357 99" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
-          <path data-graph-role="automatic-crossover-underlay" d="M 222 344 L 222 270 Q 222 258 234 258 L 360 258" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="shape-context" data-edge-to="guard" data-edge-label="resolved layout" data-edge-key="1" data-edge-id="shape-guard" data-composition-points="222,344;222,258;360,258" data-composition-crossover="halo" data-composition-independent="true" d="M 222 344 L 222 270 Q 222 258 234 258 L 360 258" class="a-default" data-animate="edge" style="--step: 1;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 224 344 L 224 251 Q 224 239 236 239 L 357 239" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="shape-context" data-edge-to="guard" data-edge-label="已解析布局" data-edge-key="1" data-edge-id="shape-guard" data-composition-points="224,344;224,239;357,239" data-composition-crossover="halo" data-composition-independent="true" d="M 224 344 L 224 251 Q 224 239 236 239 L 357 239" class="a-default" data-animate="edge" style="--step: 1;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:2">
-          <path data-graph-role="automatic-crossover-underlay" d="M 488 134 L 488 204" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="normalize" data-edge-to="guard" data-edge-label="candidate domain" data-edge-key="2" data-edge-id="normalize-guard" data-composition-points="488,134;488,204" data-composition-crossover="halo" data-composition-independent="true" d="M 488 134 L 488 204" class="a-security" data-animate="edge" style="--step: 2;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 406 134 L 406 204" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="normalize" data-edge-to="guard" data-edge-label="候选迭代域" data-edge-key="2" data-edge-id="normalize-guard" data-composition-points="406,134;406,204" data-composition-crossover="halo" data-composition-independent="true" d="M 406 134 L 406 204" class="a-security" data-animate="edge" style="--step: 2;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
-          <path data-graph-role="automatic-crossover-underlay" d="M 616 239 L 663 239 Q 675 239 675 227 L 675 111 Q 675 99 687 99 L 734 99" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="guard" data-edge-to="partition" data-edge-label="eligible VF subgraph" data-edge-key="3" data-edge-id="guard-partition" data-composition-points="616,239;675,239;675,99;734,99" data-composition-crossover="halo" data-composition-independent="true" d="M 616 239 L 663 239 Q 675 239 675 227 L 675 111 Q 675 99 687 99 L 734 99" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 456 204 L 456 176 Q 456 164 468 164 L 597 164 Q 609 164 609 152 L 609 84 Q 609 72 621 72 L 673 72" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="guard" data-edge-to="partition" data-edge-label="满足条件的 VF 子图" data-edge-key="3" data-edge-id="guard-partition" data-composition-points="456,204;456,164;609,164;609,72;673,72" data-composition-crossover="halo" data-composition-independent="true" d="M 456 204 L 456 176 Q 456 164 468 164 L 597 164 Q 609 164 609 152 L 609 84 Q 609 72 621 72 L 673 72" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 488 274 L 488 512" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="guard" data-edge-to="fallback" data-edge-label="guard fails" data-edge-key="4" data-edge-id="guard-fallback" data-composition-points="488,274;488,512" data-composition-crossover="halo" data-composition-independent="true" d="M 488 274 L 488 512" class="a-security" data-animate="edge" style="--step: 4;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 456 274 L 456 512" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="guard" data-edge-to="fallback" data-edge-label="准入失败" data-edge-key="4" data-edge-id="guard-fallback" data-composition-points="456,274;456,512" data-composition-crossover="halo" data-composition-independent="true" d="M 456 274 L 456 512" class="a-security" data-animate="edge" style="--step: 4;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
-          <path data-graph-role="automatic-crossover-underlay" d="M 882.5 134 L 882.5 204" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="partition" data-edge-to="payload" data-edge-label="folded input mask" data-edge-key="5" data-edge-id="partition-payload" data-composition-points="882.5,134;882.5,204" data-composition-crossover="halo" data-composition-independent="true" d="M 882.5 134 L 882.5 204" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 789.5 134 L 789.5 204" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="partition" data-edge-to="payload" data-edge-label="折叠输入掩码" data-edge-key="5" data-edge-id="partition-payload" data-composition-points="789.5,134;789.5,204" data-composition-crossover="halo" data-composition-independent="true" d="M 789.5 134 L 789.5 204" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
-          <path data-graph-role="automatic-crossover-underlay" d="M 860.5 134 L 860.5 146.48 Q 860.5 158 848.98 158 L 716 158 Q 704 158 704 170 L 704 369 Q 704 379 714 379 L 734 379" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="partition" data-edge-to="rewrite" data-edge-label="fused outputs" data-edge-key="6" data-edge-id="partition-rewrite" data-composition-points="860.5,134;860.5,158;704,158;704,379;734,379" data-composition-crossover="halo" data-composition-independent="true" d="M 860.5 134 L 860.5 146.48 Q 860.5 158 848.98 158 L 716 158 Q 704 158 704 170 L 704 369 Q 704 379 714 379 L 734 379" class="a-default" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 673 99 L 631 99 Q 619 99 619 111 L 619 302 Q 619 314 631 314 L 779.5 314 Q 789.5 314 789.5 324 L 789.5 344" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="partition" data-edge-to="rewrite" data-edge-label="融合输出" data-edge-key="6" data-edge-id="partition-rewrite" data-composition-points="673,99;619,99;619,314;789.5,314;789.5,344" data-composition-crossover="halo" data-composition-independent="true" d="M 673 99 L 631 99 Q 619 99 619 111 L 619 302 Q 619 314 631 314 L 779.5 314 Q 789.5 314 789.5 324 L 789.5 344" class="a-default" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 965 228 L 1012 228 Q 1024 228 1024 216 L 1024 100 Q 1024 88 1036 88 L 1083 88" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="payload" data-edge-to="host-emit" data-edge-label="field offsets" data-edge-key="7" data-edge-id="payload-host" data-composition-points="965,228;1024,228;1024,88;1083,88" data-composition-crossover="halo" data-composition-independent="true" d="M 965 228 L 1012 228 Q 1024 228 1024 216 L 1024 100 Q 1024 88 1036 88 L 1083 88" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 847.5 204 L 847.5 172 Q 847.5 160 859.5 160 L 1025.5 160 Q 1032 160 1032 153.5 L 1032 134" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="payload" data-edge-to="host-emit" data-edge-label="字段偏移" data-edge-key="7" data-edge-id="payload-host" data-composition-points="847.5,204;847.5,160;1032,160;1032,134" data-composition-crossover="halo" data-composition-independent="true" d="M 847.5 204 L 847.5 172 Q 847.5 160 859.5 160 L 1025.5 160 Q 1032 160 1032 153.5 L 1032 134" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:8">
-          <path data-graph-role="automatic-crossover-underlay" d="M 965 368 L 1039 368 Q 1051 368 1051 356 L 1051 122 Q 1051 110 1063 110 L 1083 110" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="rewrite" data-edge-to="host-emit" data-edge-label="CustomOp metadata" data-edge-key="8" data-edge-id="rewrite-host" data-composition-points="965,368;1051,368;1051,110;1083,110" data-composition-crossover="halo" data-composition-independent="true" d="M 965 368 L 1039 368 Q 1051 368 1051 356 L 1051 122 Q 1051 110 1063 110 L 1083 110" class="a-default" data-animate="edge" style="--step: 8;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 906 379 L 948 379 Q 960 379 960 367 L 960 186 Q 960 174 972 174 L 1122.5 174 Q 1134.5 174 1134.5 162 L 1134.5 134" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="rewrite" data-edge-to="host-emit" data-edge-label="CustomOp 元数据" data-edge-key="8" data-edge-id="rewrite-host" data-composition-points="906,379;960,379;960,174;1134.5,174;1134.5,134" data-composition-crossover="halo" data-composition-independent="true" d="M 906 379 L 948 379 Q 960 379 960 367 L 960 186 Q 960 174 972 174 L 1122.5 174 Q 1134.5 174 1134.5 162 L 1134.5 134" class="a-default" data-animate="edge" style="--step: 8;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:9">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1207.5 134 L 1207.5 204" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="host-emit" data-edge-to="cce" data-edge-label="row stride fields" data-edge-key="9" data-edge-id="host-cce" data-composition-points="1207.5,134;1207.5,204" data-composition-crossover="halo" data-composition-independent="true" d="M 1207.5 134 L 1207.5 204" class="a-emphasis" data-animate="edge" style="--step: 9;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1189.5 134 L 1189.5 204" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="host-emit" data-edge-to="cce" data-edge-label="行步长字段" data-edge-key="9" data-edge-id="host-cce" data-composition-points="1189.5,134;1189.5,204" data-composition-crossover="halo" data-composition-independent="true" d="M 1189.5 134 L 1189.5 204" class="a-emphasis" data-animate="edge" style="--step: 9;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
-          <path data-graph-role="automatic-crossover-underlay" d="M 965 250 L 1045 250 Q 1057 250 1057 262 L 1057 372.5 Q 1057 379 1063.5 379 L 1083 379" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="payload" data-edge-to="static-clone" data-edge-label="clone-safe layout" data-edge-key="10" data-edge-id="payload-clone" data-composition-points="965,250;1057,250;1057,379;1083,379" data-composition-crossover="halo" data-composition-independent="true" d="M 965 250 L 1045 250 Q 1057 250 1057 262 L 1057 372.5 Q 1057 379 1063.5 379 L 1083 379" class="a-default" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 789.5 274 L 789.5 288 Q 789.5 300 801.5 300 L 1020 300 Q 1032 300 1032 312 L 1032 344" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="payload" data-edge-to="static-clone" data-edge-label="Clone 安全布局" data-edge-key="10" data-edge-id="payload-clone" data-composition-points="789.5,274;789.5,300;1032,300;1032,344" data-composition-crossover="halo" data-composition-independent="true" d="M 789.5 274 L 789.5 288 Q 789.5 300 801.5 300 L 1020 300 Q 1032 300 1032 312 L 1032 344" class="a-default" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1332 239 L 1344.48 239 Q 1356 239 1356 227.48 L 1356 192 Q 1356 180 1368 180 L 1576 180 Q 1582 180 1582 186 L 1582 204" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="cce" data-edge-to="vf-kernel" data-edge-label="generated VF code" data-edge-key="11" data-edge-id="cce-kernel" data-composition-points="1332,239;1356,239;1356,180;1582,180;1582,204" data-composition-crossover="halo" data-composition-independent="true" d="M 1332 239 L 1344.48 239 Q 1356 239 1356 227.48 L 1356 192 Q 1356 180 1368 180 L 1576 180 Q 1582 180 1582 186 L 1582 204" class="a-emphasis" data-animate="edge" style="--step: 11;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1245 239 L 1351 239" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="cce" data-edge-to="vf-kernel" data-edge-label="生成的 VF 代码" data-edge-key="11" data-edge-id="cce-kernel" data-composition-points="1245,239;1351,239" data-composition-crossover="halo" data-composition-independent="true" d="M 1245 239 L 1351 239" class="a-emphasis" data-animate="edge" style="--step: 11;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:12">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1332 379 L 1365 379 Q 1377 379 1377 367 L 1377 243 Q 1377 231 1389 231 L 1454 231" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="static-clone" data-edge-to="vf-kernel" data-edge-label="rewritten dependencies" data-edge-key="12" data-edge-id="clone-kernel" data-composition-points="1332,379;1377,379;1377,231;1454,231" data-composition-crossover="halo" data-composition-independent="true" d="M 1332 379 L 1365 379 Q 1377 379 1377 367 L 1377 243 Q 1377 231 1389 231 L 1454 231" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1245 379 L 1493 379 Q 1505 379 1505 367 L 1505 274" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="static-clone" data-edge-to="vf-kernel" data-edge-label="重写后的依赖" data-edge-key="12" data-edge-id="clone-kernel" data-composition-points="1245,379;1505,379;1505,274" data-composition-crossover="halo" data-composition-independent="true" d="M 1245 379 L 1493 379 Q 1505 379 1505 367 L 1505 274" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:13">
-          <path data-graph-role="automatic-crossover-underlay" d="M 965 390 L 1031 390 Q 1043 390 1043 402 L 1043 428 Q 1043 440 1055 440 L 1376 440 Q 1388 440 1388 428 L 1388 265 Q 1388 253 1400 253 L 1454 253" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="rewrite" data-edge-to="vf-kernel" data-edge-label="single custom kernel" data-edge-key="13" data-edge-id="rewrite-kernel" data-composition-points="965,390;1043,390;1043,440;1388,440;1388,253;1454,253" data-composition-crossover="halo" data-composition-independent="true" d="M 965 390 L 1031 390 Q 1043 390 1043 402 L 1043 428 Q 1043 440 1055 440 L 1376 440 Q 1388 440 1388 428 L 1388 265 Q 1388 253 1400 253 L 1454 253" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 906 406 L 958 406 Q 970 406 970 394 L 970 326 Q 970 314 982 314 L 1438 314 Q 1450 314 1450 302 L 1450 274" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="rewrite" data-edge-to="vf-kernel" data-edge-label="单个 CustomOp kernel" data-edge-key="13" data-edge-id="rewrite-kernel" data-composition-points="906,406;970,406;970,314;1450,314;1450,274" data-composition-crossover="halo" data-composition-independent="true" d="M 906 406 L 958 406 Q 970 406 970 394 L 970 326 Q 970 314 982 314 L 1438 314 Q 1450 314 1450 302 L 1450 274" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:14">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1582 274 L 1582 512" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="vf-kernel" data-edge-to="validation" data-edge-label="output + timing evidence" data-edge-key="14" data-edge-id="kernel-validation" data-composition-points="1582,274;1582,512" data-composition-crossover="halo" data-composition-independent="true" d="M 1582 274 L 1582 512" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1535 274 L 1535 428 Q 1535 440 1523 440 L 1512 440 Q 1500 440 1500 452 L 1500 512" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="vf-kernel" data-edge-to="validation" data-edge-label="输出与耗时证据" data-edge-key="14" data-edge-id="kernel-validation" data-composition-points="1535,274;1535,440;1500,440;1500,512" data-composition-crossover="halo" data-composition-independent="true" d="M 1535 274 L 1535 428 Q 1535 440 1523 440 L 1512 440 Q 1500 440 1500 452 L 1500 512" class="a-emphasis" data-animate="edge" style="--step: 12;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
 
         <!-- Components -->
-        <g id="node-graph-input" data-node-id="graph-input" data-node-detail="The pass starts from the normalized vector graph containing compact row statistics, channel vectors and dense x." data-node-label="Input graph" tabindex="0" role="button" aria-label="Focus Input graph, BroadcastTo + elementwise ops, Graph analysis and guarded admission" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="BroadcastTo + elementwise ops" data-node-context="Graph analysis and guarded admission" data-node-card="" aria-description="The pass starts from the normalized vector graph containing compact row statistics, channel vectors and dense x."><title>Input graph · BroadcastTo + elementwise ops · Graph analysis and guarded admission</title>
+        <g id="node-graph-input" data-node-id="graph-input" data-node-detail="Pass 从归一化后的向量图开始，图中包含行统计量、通道向量和稠密输入 x。" data-node-label="输入图" tabindex="0" role="button" aria-label="Focus 输入图, BroadcastTo 与逐元素算子, 图分析与准入控制" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="BroadcastTo 与逐元素算子" data-node-context="图分析与准入控制" data-node-card="" aria-description="Pass 从归一化后的向量图开始，图中包含行统计量、通道向量和稠密输入 x。"><title>输入图 · BroadcastTo 与逐元素算子 · 图分析与准入控制</title>
           
           <rect x="40" y="64" width="198" height="70" rx="10" class="c-mask"/>
           <rect x="40" y="64" width="198" height="70" rx="10" class="c-frontend" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
-          <text data-node-label="" x="52" y="94.5" class="t-primary" font-size="14.5" font-weight="600" text-anchor="start" data-card-width="180">Input graph</text>
-          <text x="52" y="111" class="t-muted" font-size="12.1" text-anchor="start" data-card-width="180" textLength="180" lengthAdjust="spacingAndGlyphs">BroadcastTo + elementwise ops</text>
+          <text data-node-label="" x="52" y="94.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="180">输入图</text>
+          <text x="52" y="111" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="180">BroadcastTo 与逐元素算子</text>
         </g>
 
-        <g id="node-shape-context" data-node-id="shape-context" data-node-detail="Dynamic-shape graphs are normalized before the row-broadcast layout is checked." data-node-label="Shape context" tabindex="0" role="button" aria-label="Focus Shape context, dynamic shape resolved, Graph analysis and guarded admission" aria-pressed="false" data-node-kind="backend" data-node-sublabel="dynamic shape resolved" data-node-context="Graph analysis and guarded admission" data-node-card="" aria-description="Dynamic-shape graphs are normalized before the row-broadcast layout is checked."><title>Shape context · dynamic shape resolved · Graph analysis and guarded admission</title>
+        <g id="node-shape-context" data-node-id="shape-context" data-node-detail="检查行广播布局前，先完成动态 Shape 归一化。" data-node-label="Shape 上下文" tabindex="0" role="button" aria-label="Focus Shape 上下文, 动态 Shape 已解析, 图分析与准入控制" aria-pressed="false" data-node-kind="backend" data-node-sublabel="动态 Shape 已解析" data-node-context="图分析与准入控制" data-node-card="" aria-description="检查行广播布局前，先完成动态 Shape 归一化。"><title>Shape 上下文 · 动态 Shape 已解析 · 图分析与准入控制</title>
           
           <rect x="40" y="344" width="198" height="70" rx="10" class="c-mask"/>
           <rect x="40" y="344" width="198" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="search" class="semantic-sigil s-backend" transform="translate(58 367) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <circle cx="6.8" cy="6.8" r="5.1"/><path d="m10.5 10.5 3.8 3.8"/>
           </g>
-          <text data-node-label="" x="100" y="374.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="126">Shape context</text>
-          <text x="100" y="391.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="126" textLength="126" lengthAdjust="spacingAndGlyphs">dynamic shape resolved</text>
+          <text data-node-label="" x="100" y="374.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="126">Shape 上下文</text>
+          <text x="100" y="391.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="126">动态 Shape 已解析</text>
         </g>
 
-        <g id="node-normalize" data-node-id="normalize" data-node-label="Normalize + BuildDomain" tabindex="0" role="button" aria-label="Focus Normalize + BuildDomain, establish VF iteration domain, Graph analysis and guarded admission" aria-pressed="false" data-node-kind="backend" data-node-sublabel="establish VF iteration domain" data-node-context="Graph analysis and guarded admission" data-node-card=""><title>Normalize + BuildDomain · establish VF iteration domain · Graph analysis and guarded admission</title>
+        <g id="node-normalize" data-node-id="normalize" data-node-label="归一化并建立迭代域" tabindex="0" role="button" aria-label="Focus 归一化并建立迭代域, 确定 VF 迭代域, 图分析与准入控制" aria-pressed="false" data-node-kind="backend" data-node-sublabel="确定 VF 迭代域" data-node-context="图分析与准入控制" data-node-card=""><title>归一化并建立迭代域 · 确定 VF 迭代域 · 图分析与准入控制</title>
           
-          <rect x="360" y="64" width="256" height="70" rx="10" class="c-mask"/>
-          <rect x="360" y="64" width="256" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="filter" class="semantic-sigil s-backend" transform="translate(378 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="357" y="64" width="198" height="70" rx="10" class="c-mask"/>
+          <rect x="357" y="64" width="198" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="filter" class="semantic-sigil s-backend" transform="translate(375 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M1.5 2.5h13l-5 6v4l-3 1.5V8.5Z"/>
           </g>
-          <text data-node-label="" x="420" y="94.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="184" textLength="184" lengthAdjust="spacingAndGlyphs">Normalize + BuildDomain</text>
-          <text x="420" y="111.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="184" textLength="184" lengthAdjust="spacingAndGlyphs">establish VF iteration domain</text>
+          <text data-node-label="" x="417" y="94.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="126" textLength="126" lengthAdjust="spacingAndGlyphs">归一化并建立迭代域</text>
+          <text x="417" y="111.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="126">确定 VF 迭代域</text>
         </g>
 
-        <g id="node-guard" data-node-id="guard" data-node-detail="Fold only BroadcastTo inputs whose source shape matches a row scalar or a row-reused vector and whose consumers stay inside the selected VF partition." data-node-label="Row-broadcast guard" tabindex="0" role="button" aria-label="Focus Row-broadcast guard, shape compatible · same VF users, Graph analysis and guarded admission" aria-pressed="false" data-node-kind="security" data-node-sublabel="shape compatible · same VF users" data-node-context="Graph analysis and guarded admission" data-emphasis="" data-node-card="" aria-description="Fold only BroadcastTo inputs whose source shape matches a row scalar or a row-reused vector and whose consumers stay inside the selected VF partition."><title>Row-broadcast guard · shape compatible · same VF users · Graph analysis and guarded admission</title>
+        <g id="node-guard" data-node-id="guard" data-node-detail="仅折叠源 Shape 对应行标量或跨行复用向量、且所有消费者都在同一 VF 分区内的 BroadcastTo 输入。" data-node-label="行广播准入条件" tabindex="0" role="button" aria-label="Focus 行广播准入条件, Shape 兼容 · VF 用户一致, 图分析与准入控制" aria-pressed="false" data-node-kind="security" data-node-sublabel="Shape 兼容 · VF 用户一致" data-node-context="图分析与准入控制" data-emphasis="" data-node-card="" aria-description="仅折叠源 Shape 对应行标量或跨行复用向量、且所有消费者都在同一 VF 分区内的 BroadcastTo 输入。"><title>行广播准入条件 · Shape 兼容 · VF 用户一致 · 图分析与准入控制</title>
           
-          <rect x="360" y="204" width="256" height="70" rx="10" class="c-mask"/>
-          <rect x="360" y="204" width="256" height="70" rx="10" class="c-security" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="decision" class="semantic-sigil s-security" transform="translate(378 227) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="357" y="204" width="198" height="70" rx="10" class="c-mask"/>
+          <rect x="357" y="204" width="198" height="70" rx="10" class="c-security" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="decision" class="semantic-sigil s-security" transform="translate(375 227) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/>
           </g>
-          <text data-node-label="" x="420" y="234.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="184">Row-broadcast guard</text>
-          <text x="420" y="251.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="184" textLength="184" lengthAdjust="spacingAndGlyphs">shape compatible · same VF users</text>
+          <text data-node-label="" x="417" y="234.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="126">行广播准入条件</text>
+          <text x="417" y="251.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="126" textLength="126" lengthAdjust="spacingAndGlyphs">Shape 兼容 · VF 用户一致</text>
         </g>
 
-        <g id="node-fallback" data-node-id="fallback" data-node-detail="When the guard fails, the original broadcast materialization remains available." data-node-label="Fallback VM path" tabindex="0" role="button" aria-label="Focus Fallback VM path, unsupported shape / consumer boundary, Graph analysis and guarded admission" aria-pressed="false" data-node-kind="backend" data-node-sublabel="unsupported shape / consumer boundary" data-node-context="Graph analysis and guarded admission" data-node-card="" aria-description="When the guard fails, the original broadcast materialization remains available."><title>Fallback VM path · unsupported shape / consumer boundary · Graph analysis and guarded admission</title>
+        <g id="node-fallback" data-node-id="fallback" data-node-detail="准入条件不满足时，保留原有 Broadcast 物化路径。" data-node-label="VM 回退路径" tabindex="0" role="button" aria-label="Focus VM 回退路径, Shape 不支持或跨消费者边界, 图分析与准入控制" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Shape 不支持或跨消费者边界" data-node-context="图分析与准入控制" data-node-card="" aria-description="准入条件不满足时，保留原有 Broadcast 物化路径。"><title>VM 回退路径 · Shape 不支持或跨消费者边界 · 图分析与准入控制</title>
           
-          <rect x="360" y="512" width="256" height="70" rx="10" class="c-mask"/>
-          <rect x="360" y="512" width="256" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="failure" class="semantic-sigil s-backend" transform="translate(378 535) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="357" y="512" width="198" height="70" rx="10" class="c-mask"/>
+          <rect x="357" y="512" width="198" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="failure" class="semantic-sigil s-backend" transform="translate(375 535) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <circle cx="8" cy="8" r="5.3"/>
             <path d="m5.7 5.7 4.6 4.6m0-4.6-4.6 4.6"/>
           </g>
-          <text data-node-label="" x="420" y="542.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="184">Fallback VM path</text>
-          <text x="420" y="559.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="184" textLength="184" lengthAdjust="spacingAndGlyphs">unsupported shape / consumer boundary</text>
+          <text data-node-label="" x="417" y="542.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="126">VM 回退路径</text>
+          <text x="417" y="559.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="126" textLength="126" lengthAdjust="spacingAndGlyphs">Shape 不支持或跨消费者边界</text>
         </g>
 
-        <g id="node-partition" data-node-id="partition" data-node-detail="The eligible subgraph becomes one VfPartition with external inputs, outputs and a broadcast bit mask." data-node-label="Build VF partition" tabindex="0" role="button" aria-label="Focus Build VF partition, inputs · outputs · folded mask, VF representation + rewrite" aria-pressed="false" data-node-kind="backend" data-node-sublabel="inputs · outputs · folded mask" data-node-context="VF representation + rewrite" data-node-card="" aria-description="The eligible subgraph becomes one VfPartition with external inputs, outputs and a broadcast bit mask."><title>Build VF partition · inputs · outputs · folded mask · VF representation + rewrite</title>
+        <g id="node-partition" data-node-id="partition" data-node-detail="将满足条件的子图构建为一个 VfPartition，记录外部输入、输出和广播位掩码。" data-node-label="构建 VF 分区" tabindex="0" role="button" aria-label="Focus 构建 VF 分区, 输入 · 输出 · 折叠掩码, VF 表示与图重写" aria-pressed="false" data-node-kind="backend" data-node-sublabel="输入 · 输出 · 折叠掩码" data-node-context="VF 表示与图重写" data-node-card="" aria-description="将满足条件的子图构建为一个 VfPartition，记录外部输入、输出和广播位掩码。"><title>构建 VF 分区 · 输入 · 输出 · 折叠掩码 · VF 表示与图重写</title>
           
-          <rect x="734" y="64" width="231" height="70" rx="10" class="c-mask"/>
-          <rect x="734" y="64" width="231" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="server" class="semantic-sigil s-backend" transform="translate(752 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="673" y="64" width="233" height="70" rx="10" class="c-mask"/>
+          <rect x="673" y="64" width="233" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="server" class="semantic-sigil s-backend" transform="translate(691 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="1.5" y="2" width="13" height="5" rx="1.5"/><rect x="1.5" y="9" width="13" height="5" rx="1.5"/><path d="M4.3 4.5h.6m-.6 7h.6"/>
           </g>
-          <text data-node-label="" x="794" y="94.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="159" textLength="159" lengthAdjust="spacingAndGlyphs">Build VF partition</text>
-          <text x="794" y="111.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="159" textLength="159" lengthAdjust="spacingAndGlyphs">inputs · outputs · folded mask</text>
+          <text data-node-label="" x="733" y="94.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="161">构建 VF 分区</text>
+          <text x="733" y="111.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="161">输入 · 输出 · 折叠掩码</text>
         </g>
 
-        <g id="node-payload" data-node-id="payload" data-node-detail="The shared host/device layout reserves row fields for width, scalar inputs, rows per group and group stride." data-node-label="VfPayloadLayout" tabindex="0" role="button" aria-label="Focus VfPayloadLayout, row offset + input strides, VF representation + rewrite" aria-pressed="false" data-node-kind="database" data-node-sublabel="row offset + input strides" data-node-context="VF representation + rewrite" data-node-card="" aria-description="The shared host/device layout reserves row fields for width, scalar inputs, rows per group and group stride."><title>VfPayloadLayout · row offset + input strides · VF representation + rewrite</title>
+        <g id="node-payload" data-node-id="payload" data-node-detail="Host 与 Device 共用布局，统一记录宽度、标量输入、每组行数和组步长。" data-node-label="VfPayloadLayout 布局" tabindex="0" role="button" aria-label="Focus VfPayloadLayout 布局, 行偏移 + 输入步长, VF 表示与图重写" aria-pressed="false" data-node-kind="database" data-node-sublabel="行偏移 + 输入步长" data-node-context="VF 表示与图重写" data-node-card="" aria-description="Host 与 Device 共用布局，统一记录宽度、标量输入、每组行数和组步长。"><title>VfPayloadLayout 布局 · 行偏移 + 输入步长 · VF 表示与图重写</title>
           
-          <rect x="734" y="204" width="231" height="70" rx="10" class="c-mask"/>
-          <rect x="734" y="204" width="231" height="70" rx="10" class="c-database" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
-          <text data-node-label="" x="746" y="234.5" class="t-primary" font-size="14.5" font-weight="600" text-anchor="start" data-card-width="213">VfPayloadLayout</text>
-          <text x="746" y="251" class="t-muted" font-size="12.1" text-anchor="start" data-card-width="213">row offset + input strides</text>
+          <rect x="673" y="204" width="233" height="70" rx="10" class="c-mask"/>
+          <rect x="673" y="204" width="233" height="70" rx="10" class="c-database" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
+          <text data-node-label="" x="685" y="234.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="215">VfPayloadLayout 布局</text>
+          <text x="685" y="251" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="215">行偏移 + 输入步长</text>
         </g>
 
-        <g id="node-rewrite" data-node-id="rewrite" data-node-detail="The fused custom op is inserted at a safe point and external consumers are rebound to its outputs." data-node-label="Rewrite graph edges" tabindex="0" role="button" aria-label="Focus Rewrite graph edges, replace outputs with CustomOp, VF representation + rewrite" aria-pressed="false" data-node-kind="backend" data-node-sublabel="replace outputs with CustomOp" data-node-context="VF representation + rewrite" data-node-card="" aria-description="The fused custom op is inserted at a safe point and external consumers are rebound to its outputs."><title>Rewrite graph edges · replace outputs with CustomOp · VF representation + rewrite</title>
+        <g id="node-rewrite" data-node-id="rewrite" data-node-detail="在安全位置插入融合 CustomOp，并将外部消费者重新绑定到其输出。" data-node-label="重写图边" tabindex="0" role="button" aria-label="Focus 重写图边, 用 CustomOp 替换输出, VF 表示与图重写" aria-pressed="false" data-node-kind="backend" data-node-sublabel="用 CustomOp 替换输出" data-node-context="VF 表示与图重写" data-node-card="" aria-description="在安全位置插入融合 CustomOp，并将外部消费者重新绑定到其输出。"><title>重写图边 · 用 CustomOp 替换输出 · VF 表示与图重写</title>
           
-          <rect x="734" y="344" width="231" height="70" rx="10" class="c-mask"/>
-          <rect x="734" y="344" width="231" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="edit" class="semantic-sigil s-backend" transform="translate(752 367) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="673" y="344" width="233" height="70" rx="10" class="c-mask"/>
+          <rect x="673" y="344" width="233" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="edit" class="semantic-sigil s-backend" transform="translate(691 367) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="m2 14 1-4 7.9-7.9a1.5 1.5 0 0 1 2.1 0l.9.9a1.5 1.5 0 0 1 0 2.1L6 13Zm7.3-10.3 3 3M9 14h5"/>
           </g>
-          <text data-node-label="" x="794" y="374.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="159" textLength="159" lengthAdjust="spacingAndGlyphs">Rewrite graph edges</text>
-          <text x="794" y="391.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="159" textLength="159" lengthAdjust="spacingAndGlyphs">replace outputs with CustomOp</text>
+          <text data-node-label="" x="733" y="374.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="161">重写图边</text>
+          <text x="733" y="391.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="161">用 CustomOp 替换输出</text>
         </g>
 
-        <g id="node-host-emit" data-node-id="host-emit" data-node-detail="Host code writes compact input addresses and the row-stride metadata consumed by the VF kernel." data-node-label="Host payload emit" tabindex="0" role="button" aria-label="Focus Host payload emit, EmitEx + EncodeRows, Codegen and execution" aria-pressed="false" data-node-kind="backend" data-node-sublabel="EmitEx + EncodeRows" data-node-context="Codegen and execution" data-node-card="" aria-description="Host code writes compact input addresses and the row-stride metadata consumed by the VF kernel."><title>Host payload emit · EmitEx + EncodeRows · Codegen and execution</title>
+        <g id="node-host-emit" data-node-id="host-emit" data-node-detail="Host 写入紧凑输入地址和 VF kernel 使用的行步长元数据。" data-node-label="Host 侧生成 payload" tabindex="0" role="button" aria-label="Focus Host 侧生成 payload, EmitEx + EncodeRows, 代码生成与执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="EmitEx + EncodeRows" data-node-context="代码生成与执行" data-node-card="" aria-description="Host 写入紧凑输入地址和 VF kernel 使用的行步长元数据。"><title>Host 侧生成 payload · EmitEx + EncodeRows · 代码生成与执行</title>
           
-          <rect x="1083" y="64" width="249" height="70" rx="10" class="c-mask"/>
-          <rect x="1083" y="64" width="249" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="terminal" class="semantic-sigil s-backend" transform="translate(1101 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1024" y="64" width="221" height="70" rx="10" class="c-mask"/>
+          <rect x="1024" y="64" width="221" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="terminal" class="semantic-sigil s-backend" transform="translate(1042 87) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="m4.4 5.8 2.3 2.3-2.3 2.3m4.4 0h2.8"/>
           </g>
-          <text data-node-label="" x="1143" y="94.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="177">Host payload emit</text>
-          <text x="1143" y="111.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="177">EmitEx + EncodeRows</text>
+          <text data-node-label="" x="1084" y="94.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="149" textLength="149" lengthAdjust="spacingAndGlyphs">Host 侧生成 payload</text>
+          <text x="1084" y="111.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="149">EmitEx + EncodeRows</text>
         </g>
 
-        <g id="node-cce" data-node-id="cce" data-node-detail="The generated CCE code reads one rstd scalar per row and reuses the gamma vector with row stride zero." data-node-label="CCE source generation" tabindex="0" role="button" aria-label="Focus CCE source generation, stride-aware view loads, Codegen and execution" aria-pressed="false" data-node-kind="backend" data-node-sublabel="stride-aware view loads" data-node-context="Codegen and execution" data-node-card="" aria-description="The generated CCE code reads one rstd scalar per row and reuses the gamma vector with row stride zero."><title>CCE source generation · stride-aware view loads · Codegen and execution</title>
+        <g id="node-cce" data-node-id="cce" data-node-detail="生成的 CCE 代码每行读取一个 rstd 标量，并以行步长 0 复用 gamma 向量。" data-node-label="CCE 源码生成" tabindex="0" role="button" aria-label="Focus CCE 源码生成, 按步长读取输入视图, 代码生成与执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="按步长读取输入视图" data-node-context="代码生成与执行" data-node-card="" aria-description="生成的 CCE 代码每行读取一个 rstd 标量，并以行步长 0 复用 gamma 向量。"><title>CCE 源码生成 · 按步长读取输入视图 · 代码生成与执行</title>
           
-          <rect x="1083" y="204" width="249" height="70" rx="10" class="c-mask"/>
-          <rect x="1083" y="204" width="249" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-11;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="tool" class="semantic-sigil s-backend" transform="translate(1101 227) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1024" y="204" width="221" height="70" rx="10" class="c-mask"/>
+          <rect x="1024" y="204" width="221" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="tool" class="semantic-sigil s-backend" transform="translate(1042 227) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M9.1 9.6 4.7 14a1.9 1.9 0 0 1-2.7-2.7l4.4-4.4a4.2 4.2 0 0 1 5-5.3L8.8 4.2l3 3 2.6-2.6a4.2 4.2 0 0 1-5.3 5Z"/>
           </g>
-          <text data-node-label="" x="1143" y="234.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="177" textLength="177" lengthAdjust="spacingAndGlyphs">CCE source generation</text>
-          <text x="1143" y="251.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="177">stride-aware view loads</text>
+          <text data-node-label="" x="1084" y="234.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="149">CCE 源码生成</text>
+          <text x="1084" y="251.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="149">按步长读取输入视图</text>
         </g>
 
-        <g id="node-static-clone" data-node-id="static-clone" data-node-detail="Static graph clones replay pass-created input rewrites through static_rewrites_ so fused producers keep their dependencies." data-node-label="Static clone repair" tabindex="0" role="button" aria-label="Focus Static clone repair, GraphTracker rewrites, Codegen and execution" aria-pressed="false" data-node-kind="backend" data-node-sublabel="GraphTracker rewrites" data-node-context="Codegen and execution" data-node-card="" aria-description="Static graph clones replay pass-created input rewrites through static_rewrites_ so fused producers keep their dependencies."><title>Static clone repair · GraphTracker rewrites · Codegen and execution</title>
+        <g id="node-static-clone" data-node-id="static-clone" data-node-detail="静态图 Clone 通过 static_rewrites_ 重放 Pass 创建的输入重写，保持融合生产者的依赖关系。" data-node-label="静态 Clone 修复" tabindex="0" role="button" aria-label="Focus 静态 Clone 修复, GraphTracker 重写, 代码生成与执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="GraphTracker 重写" data-node-context="代码生成与执行" data-node-card="" aria-description="静态图 Clone 通过 static_rewrites_ 重放 Pass 创建的输入重写，保持融合生产者的依赖关系。"><title>静态 Clone 修复 · GraphTracker 重写 · 代码生成与执行</title>
           
-          <rect x="1083" y="344" width="249" height="70" rx="10" class="c-mask"/>
-          <rect x="1083" y="344" width="249" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="sync" class="semantic-sigil s-backend" transform="translate(1101 367) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1024" y="344" width="221" height="70" rx="10" class="c-mask"/>
+          <rect x="1024" y="344" width="221" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="sync" class="semantic-sigil s-backend" transform="translate(1042 367) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M2 6a6.3 6.3 0 0 1 10.4-2.5L14 5m0-3.5V5h-3.5M14 10a6.3 6.3 0 0 1-10.4 2.5L2 11m0 3.5V11h3.5"/>
           </g>
-          <text data-node-label="" x="1143" y="374.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="177">Static clone repair</text>
-          <text x="1143" y="391.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="177">GraphTracker rewrites</text>
+          <text data-node-label="" x="1084" y="374.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="149">静态 Clone 修复</text>
+          <text x="1084" y="391.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="149">GraphTracker 重写</text>
         </g>
 
-        <g id="node-vf-kernel" data-node-id="vf-kernel" data-node-detail="One VF custom kernel performs the elementwise computation while reading compact broadcast sources through the encoded strides." data-node-label="C310 VF kernel" tabindex="0" role="button" aria-label="Focus C310 VF kernel, x dense · rstd row scalar · γ stride 0, Codegen and execution" aria-pressed="false" data-node-kind="backend" data-node-sublabel="x dense · rstd row scalar · γ stride 0" data-node-context="Codegen and execution" data-emphasis="" data-node-card="" aria-description="One VF custom kernel performs the elementwise computation while reading compact broadcast sources through the encoded strides."><title>C310 VF kernel · x dense · rstd row scalar · γ stride 0 · Codegen and execution</title>
+        <g id="node-vf-kernel" data-node-id="vf-kernel" data-node-detail="一个 VF CustomOp kernel 完成逐元素计算，并按编码步长读取紧凑广播源。" data-node-label="C310 VF kernel" tabindex="0" role="button" aria-label="Focus C310 VF kernel, x 稠密 · rstd 行标量 · γ 行步长 0, 代码生成与执行" aria-pressed="false" data-node-kind="backend" data-node-sublabel="x 稠密 · rstd 行标量 · γ 行步长 0" data-node-context="代码生成与执行" data-emphasis="" data-node-card="" aria-description="一个 VF CustomOp kernel 完成逐元素计算，并按编码步长读取紧凑广播源。"><title>C310 VF kernel · x 稠密 · rstd 行标量 · γ 行步长 0 · 代码生成与执行</title>
           
-          <rect x="1454" y="204" width="256" height="70" rx="10" class="c-mask"/>
-          <rect x="1454" y="204" width="256" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="active" class="semantic-sigil s-backend" transform="translate(1472 227) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1351" y="204" width="198" height="70" rx="10" class="c-mask"/>
+          <rect x="1351" y="204" width="198" height="70" rx="10" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-11;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="active" class="semantic-sigil s-backend" transform="translate(1369 227) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M2 8h3l1.5-3.5L9 12l1.6-4H14"/>
           </g>
-          <text data-node-label="" x="1514" y="234.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="184">C310 VF kernel</text>
-          <text x="1514" y="251.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="184" textLength="184" lengthAdjust="spacingAndGlyphs">x dense · rstd row scalar · γ stride 0</text>
+          <text data-node-label="" x="1411" y="234.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="126">C310 VF kernel</text>
+          <text x="1411" y="251.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="126" textLength="126" lengthAdjust="spacingAndGlyphs">x 稠密 · rstd 行标量 · γ 行步长 0</text>
         </g>
 
-        <g id="node-validation" data-node-id="validation" data-node-detail="The PR validates numerical equivalence and checks the device-time change for LayerNorm, RMSNorm and Softmax." data-node-label="Correctness + perf checks" tabindex="0" role="button" aria-label="Focus Correctness + perf checks, same output · broadcast count · device median, Codegen and execution" aria-pressed="false" data-node-kind="security" data-node-sublabel="same output · broadcast count · device median" data-node-context="Codegen and execution" data-node-card="" aria-description="The PR validates numerical equivalence and checks the device-time change for LayerNorm, RMSNorm and Softmax."><title>Correctness + perf checks · same output · broadcast count · device median · Codegen and execution</title>
+        <g id="node-validation" data-node-id="validation" data-node-detail="验证 LayerNorm、RMSNorm 和 Softmax 的数值结果，并检查设备耗时变化。" data-node-label="正确性与性能检查" tabindex="0" role="button" aria-label="Focus 正确性与性能检查, 输出一致 · Broadcast 数量 · 设备中位数, 代码生成与执行" aria-pressed="false" data-node-kind="security" data-node-sublabel="输出一致 · Broadcast 数量 · 设备中位数" data-node-context="代码生成与执行" data-node-card="" aria-description="验证 LayerNorm、RMSNorm 和 Softmax 的数值结果，并检查设备耗时变化。"><title>正确性与性能检查 · 输出一致 · Broadcast 数量 · 设备中位数 · 代码生成与执行</title>
           
-          <rect x="1454" y="512" width="256" height="70" rx="10" class="c-mask"/>
-          <rect x="1454" y="512" width="256" height="70" rx="10" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-12;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="success" class="semantic-sigil s-security" transform="translate(1472 535) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="1351" y="512" width="198" height="70" rx="10" class="c-mask"/>
+          <rect x="1351" y="512" width="198" height="70" rx="10" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-12;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="success" class="semantic-sigil s-security" transform="translate(1369 535) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <circle cx="8" cy="8" r="5.3"/>
             <path d="m5.2 8 1.8 1.8 3.8-4"/>
           </g>
-          <text data-node-label="" x="1514" y="542.5" class="t-primary" font-size="15" font-weight="600" text-anchor="start" data-card-width="184" textLength="184" lengthAdjust="spacingAndGlyphs">Correctness + perf checks</text>
-          <text x="1514" y="559.5" class="t-muted" font-size="12.5" text-anchor="start" data-card-width="184" textLength="184" lengthAdjust="spacingAndGlyphs">same output · broadcast count · device median</text>
+          <text data-node-label="" x="1411" y="542.5" class="t-primary" font-size="14.3" font-weight="600" text-anchor="start" data-card-width="126">正确性与性能检查</text>
+          <text x="1411" y="559.5" class="t-muted" font-size="11.9" text-anchor="start" data-card-width="126" textLength="126" lengthAdjust="spacingAndGlyphs">输出一致 · Broadcast 数量 · 设备中位数</text>
         </g>
 
         <!-- Connection labels -->
-        <g data-edge-from="graph-input" data-edge-to="normalize" data-edge-label="normalized graph" data-edge-key="0" data-edge-id="input-normalize">
-          <rect x="245" y="67" width="108" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="299" y="82.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="100" lengthAdjust="spacingAndGlyphs" text-anchor="middle">normalized graph</text>
+        <g data-edge-from="graph-input" data-edge-to="normalize" data-edge-label="归一化后的图" data-edge-key="0" data-edge-id="input-normalize">
+          <rect x="254" y="88" width="87" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="297.5" y="103.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="297.5" dy="0">归一化后的图</tspan></text>
         </g>
-        <g data-edge-from="shape-context" data-edge-to="guard" data-edge-label="resolved layout" data-edge-key="1" data-edge-id="shape-guard">
-          <rect x="240" y="234" width="102" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
-          <text x="291" y="249.025" class="t-edge-default" font-size="11.5" font-weight="500" textLength="94" lengthAdjust="spacingAndGlyphs" text-anchor="middle">resolved layout</text>
+        <g data-edge-from="shape-context" data-edge-to="guard" data-edge-label="已解析布局" data-edge-key="1" data-edge-id="shape-guard">
+          <rect x="186" y="281" width="76" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
+          <text x="224" y="296.025" class="t-edge-default" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="224" dy="0">已解析布局</tspan></text>
         </g>
-        <g data-edge-from="normalize" data-edge-to="guard" data-edge-label="candidate domain" data-edge-key="2" data-edge-id="normalize-guard">
-          <rect x="374" y="158" width="108" height="22" rx="11" class="c-mask c-pill c-pill-security"/>
-          <text x="428" y="173.025" class="t-edge-security" font-size="11.5" font-weight="500" textLength="100" lengthAdjust="spacingAndGlyphs" text-anchor="middle">candidate domain</text>
+        <g data-edge-from="normalize" data-edge-to="guard" data-edge-label="候选迭代域" data-edge-key="2" data-edge-id="normalize-guard">
+          <rect x="368" y="158" width="76" height="22" rx="11" class="c-mask c-pill c-pill-security"/>
+          <text x="406" y="173.025" class="t-edge-security" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="406" dy="0">候选迭代域</tspan></text>
         </g>
-        <g data-edge-from="guard" data-edge-to="partition" data-edge-label="eligible VF subgraph" data-edge-key="3" data-edge-id="guard-partition">
-          <rect x="539" y="158" width="130" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="604" y="173.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="122" lengthAdjust="spacingAndGlyphs" text-anchor="middle">eligible VF subgraph</text>
+        <g data-edge-from="guard" data-edge-to="partition" data-edge-label="满足条件的 VF 子图" data-edge-key="3" data-edge-id="guard-partition">
+          <rect x="465" y="145.5" width="83" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="506.5" y="167" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="506.5" dy="-7.5">满足条件的 </tspan><tspan x="506.5" dy="15">VF 子图</tspan></text>
         </g>
-        <g data-edge-from="guard" data-edge-to="fallback" data-edge-label="guard fails" data-edge-key="4" data-edge-id="guard-fallback">
-          <rect x="402" y="382" width="80" height="22" rx="11" class="c-mask c-pill c-pill-security"/>
-          <text x="442" y="397.025" class="t-edge-security" font-size="11.5" font-weight="500" textLength="72" lengthAdjust="spacingAndGlyphs" text-anchor="middle">guard fails</text>
+        <g data-edge-from="guard" data-edge-to="fallback" data-edge-label="准入失败" data-edge-key="4" data-edge-id="guard-fallback">
+          <rect x="424" y="382" width="64" height="22" rx="11" class="c-mask c-pill c-pill-security"/>
+          <text x="456" y="397.025" class="t-edge-security" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="456" dy="0">准入失败</tspan></text>
         </g>
-        <g data-edge-from="partition" data-edge-to="payload" data-edge-label="folded input mask" data-edge-key="5" data-edge-id="partition-payload">
-          <rect x="766.03642384106" y="165.26143790849693" width="114" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="823.03642384106" y="180.28643790849694" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="106" lengthAdjust="spacingAndGlyphs" text-anchor="middle">folded input mask</text>
+        <g data-edge-from="partition" data-edge-to="payload" data-edge-label="折叠输入掩码" data-edge-key="5" data-edge-id="partition-payload">
+          <rect x="698.5" y="154.5" width="87" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="742" y="169.525" class="t-edge-emphasis" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="742" dy="0">折叠输入掩码</tspan></text>
         </g>
-        <g data-edge-from="partition" data-edge-to="rewrite" data-edge-label="fused outputs" data-edge-key="6" data-edge-id="partition-rewrite">
-          <rect x="736.75" y="134" width="91" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
-          <text x="782.25" y="149.025" class="t-edge-default" font-size="11.5" font-weight="500" textLength="83" lengthAdjust="spacingAndGlyphs" text-anchor="middle">fused outputs</text>
+        <g data-edge-from="partition" data-edge-to="rewrite" data-edge-label="融合输出" data-edge-key="6" data-edge-id="partition-rewrite">
+          <rect x="672.25" y="303" width="64" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
+          <text x="704.25" y="318.025" class="t-edge-default" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="704.25" dy="0">融合输出</tspan></text>
         </g>
-        <g data-edge-from="payload" data-edge-to="host-emit" data-edge-label="field offsets" data-edge-key="7" data-edge-id="payload-host">
-          <rect x="927" y="147" width="91" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="972.5" y="162.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="83" lengthAdjust="spacingAndGlyphs" text-anchor="middle">field offsets</text>
+        <g data-edge-from="payload" data-edge-to="host-emit" data-edge-label="字段偏移" data-edge-key="7" data-edge-id="payload-host">
+          <rect x="815.5" y="171.5" width="64" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="847.5" y="186.525" class="t-edge-emphasis" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="847.5" dy="0">字段偏移</tspan></text>
         </g>
-        <g data-edge-from="rewrite" data-edge-to="host-emit" data-edge-label="CustomOp metadata" data-edge-key="8" data-edge-id="rewrite-host">
-          <rect x="1057" y="163.5" width="114" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
-          <text x="1114" y="178.525" class="t-edge-default" font-size="11.5" font-weight="500" textLength="106" lengthAdjust="spacingAndGlyphs" text-anchor="middle">CustomOp metadata</text>
+        <g data-edge-from="rewrite" data-edge-to="host-emit" data-edge-label="CustomOp 元数据" data-edge-key="8" data-edge-id="rewrite-host">
+          <rect x="1042.5" y="155.5" width="83" height="37" rx="8" class="c-mask c-pill c-pill-default" data-pill-multiline=""/>
+          <text x="1084" y="177" class="t-edge-default" font-size="11" font-weight="500" text-anchor="middle"><tspan x="1084" dy="-7.5">CustomOp </tspan><tspan x="1084" dy="15">元数据</tspan></text>
         </g>
-        <g data-edge-from="host-emit" data-edge-to="cce" data-edge-label="row stride fields" data-edge-key="9" data-edge-id="host-cce">
-          <rect x="1213.5" y="158" width="114" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="1270.5" y="173.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="106" lengthAdjust="spacingAndGlyphs" text-anchor="middle">row stride fields</text>
+        <g data-edge-from="host-emit" data-edge-to="cce" data-edge-label="行步长字段" data-edge-key="9" data-edge-id="host-cce">
+          <rect x="1151.5" y="158" width="76" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="1189.5" y="173.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="1189.5" dy="0">行步长字段</tspan></text>
         </g>
-        <g data-edge-from="payload" data-edge-to="static-clone" data-edge-label="clone-safe layout" data-edge-key="10" data-edge-id="payload-clone">
-          <rect x="1068.6511627906998" y="278" width="114" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
-          <text x="1125.6511627906998" y="293.025" class="t-edge-default" font-size="11.5" font-weight="500" textLength="106" lengthAdjust="spacingAndGlyphs" text-anchor="middle">clone-safe layout</text>
+        <g data-edge-from="payload" data-edge-to="static-clone" data-edge-label="Clone 安全布局" data-edge-key="10" data-edge-id="payload-clone">
+          <rect x="798.5" y="289" width="107" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
+          <text x="852" y="304.025" class="t-edge-default" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="852" dy="0">Clone 安全布局</tspan></text>
         </g>
-        <g data-edge-from="cce" data-edge-to="vf-kernel" data-edge-label="generated VF code" data-edge-key="11" data-edge-id="cce-kernel">
-          <rect x="1412" y="156" width="114" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="1469" y="171.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="106" lengthAdjust="spacingAndGlyphs" text-anchor="middle">generated VF code</text>
+        <g data-edge-from="cce" data-edge-to="vf-kernel" data-edge-label="生成的 VF 代码" data-edge-key="11" data-edge-id="cce-kernel">
+          <rect x="1261" y="220.5" width="74" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="1298" y="242" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="1298" dy="-7.5">生成的 </tspan><tspan x="1298" dy="15">VF 代码</tspan></text>
         </g>
-        <g data-edge-from="static-clone" data-edge-to="vf-kernel" data-edge-label="rewritten dependencies" data-edge-key="12" data-edge-id="clone-kernel">
-          <rect x="1229" y="294" width="142" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
-          <text x="1300" y="309.025" class="t-edge-default" font-size="11.5" font-weight="500" textLength="134" lengthAdjust="spacingAndGlyphs" text-anchor="middle">rewritten dependencies</text>
+        <g data-edge-from="static-clone" data-edge-to="vf-kernel" data-edge-label="重写后的依赖" data-edge-key="12" data-edge-id="clone-kernel">
+          <rect x="1332" y="368" width="87" height="22" rx="11" class="c-mask c-pill c-pill-default"/>
+          <text x="1375.5" y="383.025" class="t-edge-default" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="1375.5" dy="0">重写后的依赖</tspan></text>
         </g>
-        <g data-edge-from="rewrite" data-edge-to="vf-kernel" data-edge-label="single custom kernel" data-edge-key="13" data-edge-id="rewrite-kernel">
-          <rect x="907" y="416.5" width="130" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="972" y="431.525" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="122" lengthAdjust="spacingAndGlyphs" text-anchor="middle">single custom kernel</text>
+        <g data-edge-from="rewrite" data-edge-to="vf-kernel" data-edge-label="单个 CustomOp kernel" data-edge-key="13" data-edge-id="rewrite-kernel">
+          <rect x="1153.5" y="295.5" width="113" height="37" rx="8" class="c-mask c-pill c-pill-emphasis" data-pill-multiline=""/>
+          <text x="1210" y="317" class="t-edge-emphasis" font-size="11" font-weight="500" text-anchor="middle"><tspan x="1210" dy="-7.5">单个 CustomOp </tspan><tspan x="1210" dy="15">kernel</tspan></text>
         </g>
-        <g data-edge-from="vf-kernel" data-edge-to="validation" data-edge-label="output + timing evidence" data-edge-key="14" data-edge-id="kernel-validation">
-          <rect x="1423" y="382" width="153" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="1499.5" y="397.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" textLength="145" lengthAdjust="spacingAndGlyphs" text-anchor="middle">output + timing evidence</text>
+        <g data-edge-from="vf-kernel" data-edge-to="validation" data-edge-label="输出与耗时证据" data-edge-key="14" data-edge-id="kernel-validation">
+          <rect x="1450.5" y="462" width="99" height="22" rx="11" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="1500" y="477.025" class="t-edge-emphasis" font-size="11.5" font-weight="500" text-anchor="middle"><tspan x="1500" dy="0">输出与耗时证据</tspan></text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Graph analysis and guarded admission" data-frame-tone="cloud">
-          <rect data-graph-role="structural-frame-label-mask" x="182.4" y="26" width="291.2" height="24" rx="8" class="c-mask"/>
-          <text data-boundary-label="" x="328" y="42.585" class="t-cloud" font-size="13.1" text-anchor="middle" textLength="271.2" lengthAdjust="spacingAndGlyphs" font-weight="600">Graph analysis and guarded admission</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="图分析与准入控制" data-frame-tone="cloud">
+          <rect data-graph-role="structural-frame-label-mask" x="223.9" y="26" width="147.2" height="24" rx="8" class="c-mask"/>
+          <text data-boundary-label="" x="297.5" y="42.2" class="t-cloud" font-size="12" text-anchor="middle" font-weight="600">图分析与准入控制</text>
         </g>
 
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="region" data-composition-frame-label="VF representation + rewrite" data-frame-tone="cloud">
-          <rect data-graph-role="structural-frame-label-mask" x="736.3" y="26" width="226.4" height="24" rx="8" class="c-mask"/>
-          <text data-boundary-label="" x="849.5" y="42.585" class="t-cloud" font-size="13.1" text-anchor="middle" textLength="206.4" lengthAdjust="spacingAndGlyphs" font-weight="600">VF representation + rewrite</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="region" data-composition-frame-label="VF 表示与图重写" data-frame-tone="cloud">
+          <rect data-graph-role="structural-frame-label-mask" x="719.5" y="26" width="140" height="24" rx="8" class="c-mask"/>
+          <text data-boundary-label="" x="789.5" y="42.2" class="t-cloud" font-size="12" text-anchor="middle" font-weight="600">VF 表示与图重写</text>
         </g>
 
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="region" data-composition-frame-label="Codegen and execution" data-frame-tone="cloud">
-          <rect data-graph-role="structural-frame-label-mask" x="1304.9" y="26" width="183.2" height="24" rx="8" class="c-mask"/>
-          <text data-boundary-label="" x="1396.5" y="42.585" class="t-cloud" font-size="13.1" text-anchor="middle" textLength="163.2" lengthAdjust="spacingAndGlyphs" font-weight="600">Codegen and execution</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="region" data-composition-frame-label="代码生成与执行" data-frame-tone="cloud">
+          <rect data-graph-role="structural-frame-label-mask" x="1220.1" y="26" width="132.8" height="24" rx="8" class="c-mask"/>
+          <text data-boundary-label="" x="1286.5" y="42.2" class="t-cloud" font-size="12" text-anchor="middle" font-weight="600">代码生成与执行</text>
         </g>
 
         <!-- Legend -->
-        <line x1="40" y1="612" x2="1710" y2="612" class="grid-footer-rule"/>
+        <line x1="40" y1="612" x2="1549" y2="612" class="grid-footer-rule"/>
         <g data-legend="">
           <text x="40" y="640" class="t-muted" font-size="12" font-weight="650">Legend</text>
           <g data-legend-semantic-kind="frontend" data-legend-x="99" data-legend-baseline="640" data-legend-width="93">
@@ -1627,4 +1627,4 @@ validation · Correctness + perf checks — The PR validates numerical equivalen
             <text x="460" y="640" class="t-muted" font-size="10" font-weight="500">Security</text>
           </g>
         </g>
-      <text x="16" y="685" style="white-space: pre; font-size: 13px; fill: var(--text);">1. graph-input — Input graph — The pass starts from the normalized vector graph containing compact row statistics, channel vectors and dense x.</text><text x="16" y="712" style="white-space: pre; font-size: 13px; fill: var(--text);">2. shape-context — Shape context — Dynamic-shape graphs are normalized before the row-broadcast layout is checked.</text><text x="16" y="739" style="white-space: pre; font-size: 13px; fill: var(--text);">3. guard — Row-broadcast guard — Fold only BroadcastTo inputs whose source shape matches a row scalar or a row-reused vector and whose consumers stay inside the selected VF partition.</text><text x="16" y="766" style="white-space: pre; font-size: 13px; fill: var(--text);">4. fallback — Fallback VM path — When the guard fails, the original broadcast materialization remains available.</text><text x="16" y="793" style="white-space: pre; font-size: 13px; fill: var(--text);">5. partition — Build VF partition — The eligible subgraph becomes one VfPartition with external inputs, outputs and a broadcast bit mask.</text><text x="16" y="820" style="white-space: pre; font-size: 13px; fill: var(--text);">6. payload — VfPayloadLayout — The shared host/device layout reserves row fields for width, scalar inputs, rows per group and group stride.</text><text x="16" y="847" style="white-space: pre; font-size: 13px; fill: var(--text);">7. rewrite — Rewrite graph edges — The fused custom op is inserted at a safe point and external consumers are rebound to its outputs.</text><text x="16" y="874" style="white-space: pre; font-size: 13px; fill: var(--text);">8. host-emit — Host payload emit — Host code writes compact input addresses and the row-stride metadata consumed by the VF kernel.</text><text x="16" y="901" style="white-space: pre; font-size: 13px; fill: var(--text);">9. cce — CCE source generation — The generated CCE code reads one rstd scalar per row and reuses the gamma vector with row stride zero.</text><text x="16" y="928" style="white-space: pre; font-size: 13px; fill: var(--text);">10. static-clone — Static clone repair — Static graph clones replay pass-created input rewrites through static_rewrites_ so fused producers keep their dependencies.</text><text x="16" y="955" style="white-space: pre; font-size: 13px; fill: var(--text);">11. vf-kernel — C310 VF kernel — One VF custom kernel performs the elementwise computation while reading compact broadcast sources through the encoded strides.</text><text x="16" y="982" style="white-space: pre; font-size: 13px; fill: var(--text);">12. validation — Correctness + perf checks — The PR validates numerical equivalence and checks the device-time change for LayerNorm, RMSNorm and Softmax.</text></svg>
+      <text x="16" y="685" style="white-space: pre; font-size: 13px; fill: var(--text);">1. graph-input — 输入图 — Pass 从归一化后的向量图开始，图中包含行统计量、通道向量和稠密输入 x。</text><text x="16" y="712" style="white-space: pre; font-size: 13px; fill: var(--text);">2. shape-context — Shape 上下文 — 检查行广播布局前，先完成动态 Shape 归一化。</text><text x="16" y="739" style="white-space: pre; font-size: 13px; fill: var(--text);">3. guard — 行广播准入条件 — 仅折叠源 Shape 对应行标量或跨行复用向量、且所有消费者都在同一 VF 分区内的 BroadcastTo 输入。</text><text x="16" y="766" style="white-space: pre; font-size: 13px; fill: var(--text);">4. fallback — VM 回退路径 — 准入条件不满足时，保留原有 Broadcast 物化路径。</text><text x="16" y="793" style="white-space: pre; font-size: 13px; fill: var(--text);">5. partition — 构建 VF 分区 — 将满足条件的子图构建为一个 VfPartition，记录外部输入、输出和广播位掩码。</text><text x="16" y="820" style="white-space: pre; font-size: 13px; fill: var(--text);">6. payload — VfPayloadLayout 布局 — Host 与 Device 共用布局，统一记录宽度、标量输入、每组行数和组步长。</text><text x="16" y="847" style="white-space: pre; font-size: 13px; fill: var(--text);">7. rewrite — 重写图边 — 在安全位置插入融合 CustomOp，并将外部消费者重新绑定到其输出。</text><text x="16" y="874" style="white-space: pre; font-size: 13px; fill: var(--text);">8. host-emit — Host 侧生成 payload — Host 写入紧凑输入地址和 VF kernel 使用的行步长元数据。</text><text x="16" y="901" style="white-space: pre; font-size: 13px; fill: var(--text);">9. cce — CCE 源码生成 — 生成的 CCE 代码每行读取一个 rstd 标量，并以行步长 0 复用 gamma 向量。</text><text x="16" y="928" style="white-space: pre; font-size: 13px; fill: var(--text);">10. static-clone — 静态 Clone 修复 — 静态图 Clone 通过 static_rewrites_ 重放 Pass 创建的输入重写，保持融合生产者的依赖关系。</text><text x="16" y="955" style="white-space: pre; font-size: 13px; fill: var(--text);">11. vf-kernel — C310 VF kernel — 一个 VF CustomOp kernel 完成逐元素计算，并按编码步长读取紧凑广播源。</text><text x="16" y="982" style="white-space: pre; font-size: 13px; fill: var(--text);">12. validation — 正确性与性能检查 — 验证 LayerNorm、RMSNorm 和 Softmax 的数值结果，并检查设备耗时变化。</text></svg>
