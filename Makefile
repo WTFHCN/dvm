@@ -1,22 +1,47 @@
 VPATH = ./src:./include
 
 DVM_ARCH ?= npu
+PYTHON ?= python3
+PYBIND11_INCLUDES ?= $(shell $(PYTHON) -m pybind11 --includes 2>/dev/null)
+.DEFAULT_GOAL := all
+ifneq ($(filter $(DVM_ARCH),npu gpu),$(DVM_ARCH))
+$(error DVM_ARCH must be npu or gpu)
+endif
 
 OBJ = ops.o ops_m.o ops_c.o kernel.o xkernel.o gkernel.o code.o dvm.o schedule.o pass.o utils.o vf_fusion.o system.o
 
 ifeq ($(DVM_ARCH),gpu)
 CUDA_HOME ?= /usr/local/cuda
-CUDA_ARCH ?= sm_70
 NVCC ?= $(CUDA_HOME)/bin/nvcc
-CFLAGS = --std=c++17 -Werror -Wall -I./include -I$(CUDA_HOME)/include ${DVM_CUSTOM_FLAGS} -fPIC -fvisibility=hidden -DDVM_ARCH_GPU
+ifeq ($(origin CUDA_ARCH),undefined)
+# Prefer Volta when available, otherwise use the first SM reported by nvcc.
+NVCC_SM_CODES := $(filter sm_%,$(shell $(NVCC) --list-gpu-code))
+CUDA_ARCH := $(or $(filter sm_70,$(NVCC_SM_CODES)),$(firstword $(NVCC_SM_CODES)))
+endif
+ifeq ($(strip $(CUDA_ARCH)),)
+CUDA_ARCH_FLAGS = $(error No CUDA target found. Check NVCC or set CUDA_ARCH explicitly)
+else ifeq ($(filter-out sm_%,$(CUDA_ARCH)),)
+# Keep the first target's usual PTX fallback and add native code for each additional SM.
+CUDA_EXTRA_ARCHS := $(wordlist 2,$(words $(CUDA_ARCH)),$(CUDA_ARCH))
+CUDA_ARCH_FLAGS = -arch=$(firstword $(CUDA_ARCH)) \
+                  $(foreach sm,$(CUDA_EXTRA_ARCHS),-gencode=arch=$(patsubst sm_%,compute_%,$(sm)),code=$(sm))
+else
+CUDA_ARCH_FLAGS = -arch=$(CUDA_ARCH)
+endif
+CUDA_TARGET_DIR := $(CUDA_HOME)/targets/$(shell uname -m)-linux
+CUDA_INCLUDE_DIR ?= $(if $(wildcard $(CUDA_HOME)/include/cuda_runtime.h),$(CUDA_HOME)/include,$(CUDA_TARGET_DIR)/include)
+CUDA_LIB_DIR ?= $(if $(wildcard $(CUDA_HOME)/lib64/libcudart.so),$(CUDA_HOME)/lib64,$(CUDA_HOME)/lib)
+CFLAGS = --std=c++17 -Werror -Wall -I./include -I$(CUDA_INCLUDE_DIR) ${DVM_CUSTOM_FLAGS} -fPIC -fvisibility=hidden -DDVM_ARCH_GPU
 CFLAGS += -fstack-protector-all -Wno-array-bounds
 LDFLAGS += -Wl,-z,relro,-z,now,-z,noexecstack
-LD_FLAGS = -L$(CUDA_HOME)/lib64 -lcudart
+LD_FLAGS = -L$(CUDA_LIB_DIR) -lcudart
 else
 OBJ += msprof.o comm.o
 CFLAGS = --std=c++17 -Werror -Wall -I./include -I${ASCEND_HOME_PATH}/include -I${ASCEND_HOME_PATH}/pkg_inc ${DVM_CUSTOM_FLAGS} -fPIC -fvisibility=hidden
 CFLAGS += -fstack-protector-all -Wno-array-bounds
 LDFLAGS += -Wl,-z,relro,-z,now,-z,noexecstack
+CANN_HCC := $(ASCEND_HOME_PATH)/toolkit/toolchain/hcc
+CANN_HCC_TARGET = $(shell $(firstword $(wildcard $(CANN_HCC)/bin/*-g++)) -dumpmachine)
 CCE_FLGAS_C220 = --std=c++17 -Wno-int-to-pointer-cast\
 				 --cce-aicore-only\
                  --cce-auto-sync=off \
@@ -26,7 +51,9 @@ CCE_FLGAS_C220 = --std=c++17 -Wno-int-to-pointer-cast\
                  -mllvm -cce-aicore-jump-expand=true \
                  -mllvm -cce-aicore-mask-opt=false
 
-CCE_FLGAS_C310 = --std=c++17 -Wno-int-to-pointer-cast\
+CCE_FLGAS_C310 = --std=c++17 --target=$(CANN_HCC_TARGET) \
+                 --gcc-toolchain=$(CANN_HCC) --sysroot=$(CANN_HCC)/sysroot \
+                 -Wno-int-to-pointer-cast \
                  --cce-aicore-only \
                  --cce-auto-sync=off \
                  --cce-simd-vf-fusion=true \
@@ -43,11 +70,14 @@ ASCENDC_FLAGS = -I${ASCEND_HOME_PATH}/asc -I${ASCEND_HOME_PATH}/asc/include \
                 -I${ASCEND_HOME_PATH}/asc/include/basic_api -I${ASCEND_HOME_PATH}/asc/impl/basic_api
 
 ifneq ($(DVM_SOC_SIMU),)
+CCE_FLGAS_C220 += -g
+CCE_FLGAS_C310 += -g
 LD_FLAGS = -L${ASCEND_HOME_PATH}/tools/simulator/${DVM_SOC_SIMU}/lib -lruntime_camodel -L${ASCEND_HOME_PATH}/lib64 -lascendcl
 CFLAGS += -DVK_SIM_MODEL
 else
 LD_FLAGS = -L${ASCEND_HOME_PATH}/lib64 -lascendcl
 endif
+LD_FLAGS += -lprofapi -ldl
 endif
 
 CXX_VERSION := $(shell $(CXX) --version 2>/dev/null | head -n 1)
@@ -65,6 +95,7 @@ endif
 
 ifneq ($(asan),)
 CFLAGS += -fsanitize=address -fsanitize-recover=address -fno-omit-frame-pointer
+LDFLAGS += -fsanitize=address
 endif
 
 XXD_FOUND := $(shell which xxd 2>/dev/null)
@@ -79,19 +110,38 @@ ifeq ($(DVM_ARCH),gpu)
 HEADERS += vm_gpu.h
 endif
 
-all: _dvm_py.so
+.PHONY: all libs shared clean help FORCE check-shared install
+all: libs _dvm_py.so
+libs: libdvm.a libdvm.so
+shared: libdvm.so
+check-shared: all
+	$(PYTHON) scripts/check_shared.py
+
+# Record build settings so changes to the toolchain or flags invalidate stale objects.
+.dvm-build-config: FORCE
+	@$(PYTHON) scripts/build_config.py $@ '$(DVM_ARCH)' '$(CXX)' '$(CFLAGS)' '$(NVCC)' '$(CUDA_ARCH_FLAGS)' '$(PRE_ASCEND)' '$(PYBIND11_INCLUDES)' '$(LDFLAGS)' '$(LD_FLAGS)'
+
+$(OBJ) vm.o pybind_api.o dry_run.o: .dvm-build-config
 
 _dvm_py.so: pybind_api.o dry_run.o libdvm.a
 	$(CXX) -shared $(LDFLAGS) $^ $(LD_FLAGS) -o $@
-	cp $@ ./python/dvm
+	cp $@ ./python/dvm/
 
 libdvm.a: $(OBJ) vm.o
-	ar crv $@ $^
+	rm -f $@
+	$(AR) crs $@ $^
+
+libdvm.so.1: libdvm.a scripts/dvm.map
+	$(CXX) -shared $(LDFLAGS) -Wl,-z,defs -Wl,-soname,libdvm.so.1 -Wl,--version-script=scripts/dvm.map -Wl,--whole-archive libdvm.a -Wl,--no-whole-archive $(LD_FLAGS) -o $@
+	cp $@ ./python/dvm/
+
+libdvm.so: libdvm.so.1
+	ln -sf libdvm.so.1 $@
 
 pybind_api.o: pybind_api.cc pybind_api.h dvm_py.h $(HEADERS)
 	$(CXX) -c $(CFLAGS) $(PYBIND11_INCLUDES) $< -o $@
 
-dry_run.o: dry_run.cc isa.h vm_aiv.cce vm_aic.cce
+dry_run.o: dry_run.cc isa.h vm_aiv.cce vm_aic.cce $(HEADERS)
 	$(CXX) -c $(CFLAGS) $< -o $@
 
 ${OBJ}: %.o: %.cc $(HEADERS)
@@ -100,7 +150,7 @@ ${OBJ}: %.o: %.cc $(HEADERS)
 ifeq ($(DVM_ARCH),gpu)
 vm.o: vm_gpu.cu isa.h vm_gpu.h $(GPU_RUNOP_CHECK)
 	python3 scripts/check_gpu_dispatch.py src/vm_gpu.h src/vm_gpu.cu
-	$(NVCC) -c -O2 --std=c++17 -DDVM_ARCH_GPU -arch=$(CUDA_ARCH) --jump-table-density=60 -Xcompiler -fPIC -I./include -I./src $< -o $@
+	$(NVCC) -c -O2 --std=c++17 -DDVM_ARCH_GPU $(CUDA_ARCH_FLAGS) --jump-table-density=60 -Xcompiler -fPIC -I./include -I./src $< -o $@
 else
 VMAIN_OFFSET=0x$$(llvm-objdump -t vm_aic_c220.o | grep " dvm_mix_aic$$" | awk '{print $$5}')
 VMAIN_C310_OFFSET=0x$$(llvm-objdump -t vm_aic_c310.o | grep " dvm_mix_aic$$" | awk '{print $$5}')
@@ -121,9 +171,9 @@ g_vkernel_c310_bin: prebuild/g_vkernel_c310_bin
 	cp -f $< $@
 else
 g_vkernel_c220_bin: vm_aiv_c220.o vm_aic_c220.o
-	ld.lld -Ttext=0 vm_aic_c220.o vm_aiv_c220.o -static -o g_vkernel_c220_bin
+	ld.lld -Ttext=0 -e dvm_mix_aic vm_aic_c220.o vm_aiv_c220.o -static -o g_vkernel_c220_bin
 g_vkernel_c310_bin: vm_aiv_c310.o vm_aic_c310.o
-	ld.lld -Ttext=0 vm_aic_c310.o vm_aiv_c310.o -static -o g_vkernel_c310_bin
+	ld.lld -Ttext=0 -e dvm_mix_aic vm_aic_c310.o vm_aiv_c310.o -static -o g_vkernel_c310_bin
 endif
 
 vm_aiv_c220.o: vm_aiv.cce isa.h vm_aiv.h vm_aic_c220.o
@@ -145,7 +195,14 @@ prebuild: g_vkernel_c220_bin g_vkernel_c310_bin
 endif
 
 clean:
-	rm -f *.o *.so *.a *bin vm.cc
+	rm -f *.o *.so libdvm.so.1 *.a *bin vm.cc
 
 help:
 	@echo "Usage: make [dbg=1] [asan=1] [PRE_ASCEND=1]"
+
+PREFIX ?= /usr/local
+install: libs
+	install -d $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include
+	install -m 644 libdvm.a libdvm.so.1 $(DESTDIR)$(PREFIX)/lib/
+	ln -sf libdvm.so.1 $(DESTDIR)$(PREFIX)/lib/libdvm.so
+	install -m 644 include/dvm.h $(DESTDIR)$(PREFIX)/include/
