@@ -70,6 +70,8 @@ ASCENDC_FLAGS = -I${ASCEND_HOME_PATH}/asc -I${ASCEND_HOME_PATH}/asc/include \
                 -I${ASCEND_HOME_PATH}/asc/include/basic_api -I${ASCEND_HOME_PATH}/asc/impl/basic_api
 
 ifneq ($(DVM_SOC_SIMU),)
+CCE_FLGAS_C220 += -g
+CCE_FLGAS_C310 += -g
 LD_FLAGS = -L${ASCEND_HOME_PATH}/tools/simulator/${DVM_SOC_SIMU}/lib -lruntime_camodel -L${ASCEND_HOME_PATH}/lib64 -lascendcl
 CFLAGS += -DVK_SIM_MODEL
 else
@@ -169,9 +171,9 @@ g_vkernel_c310_bin: prebuild/g_vkernel_c310_bin
 	cp -f $< $@
 else
 g_vkernel_c220_bin: vm_aiv_c220.o vm_aic_c220.o
-	ld.lld -Ttext=0 vm_aic_c220.o vm_aiv_c220.o -static -o g_vkernel_c220_bin
+	ld.lld -Ttext=0 -e dvm_mix_aic vm_aic_c220.o vm_aiv_c220.o -static -o g_vkernel_c220_bin
 g_vkernel_c310_bin: vm_aiv_c310.o vm_aic_c310.o
-	ld.lld -Ttext=0 vm_aic_c310.o vm_aiv_c310.o -static -o g_vkernel_c310_bin
+	ld.lld -Ttext=0 -e dvm_mix_aic vm_aic_c310.o vm_aiv_c310.o -static -o g_vkernel_c310_bin
 endif
 
 vm_aiv_c220.o: vm_aiv.cce isa.h vm_aiv.h vm_aic_c220.o

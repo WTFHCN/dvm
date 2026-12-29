@@ -16,9 +16,7 @@
 #define _VM_KERNEL_
 #define __VM_ARCH__ 310
 #define TILING_KEY_VAR 0UL
-#include "reg_compute/kernel_reg_compute_maskreg_intf.h"
-#include "reg_compute/kernel_reg_compute_vec_vconv_intf.h"
-#include "reg_compute/kernel_reg_compute_vec_binary_intf.h"
+#include "reg_compute/kernel_reg_compute_intf.h"
 #include "vm_aiv.h"
 
 using AscendC::RoundMode;

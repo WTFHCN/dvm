@@ -1080,7 +1080,7 @@ void VfCceSourceEmitter::BuildProgramState() {
 }
 
 static constexpr char kHpDivSource[] = R"(
-#include "reg_compute/kernel_reg_compute_vec_binary_intf.h"
+#include "reg_compute/kernel_reg_compute_intf.h"
 static constexpr AscendC::Reg::DivSpecificMode kHpDivMode = {
     AscendC::Reg::MaskMergeMode::ZEROING, true, AscendC::DivAlgo::PRECISION_0ULP_FTZ_TRUE};
 template <typename MergeMode>
