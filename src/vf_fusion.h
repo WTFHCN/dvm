@@ -23,6 +23,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ops.h"
@@ -42,10 +43,18 @@ struct VfFusionLimits {
   static constexpr size_t kMaxIO = 14;
 };
 
+constexpr uint64_t kPayloadSlotBits = 20;
+constexpr uint64_t kPayloadSlotMask = (1ull << kPayloadSlotBits) - 1;
+constexpr size_t kPayloadSlotsPerWord = 3;
+constexpr size_t kMaxPayloadWords = (VfFusionLimits::kMaxIO + 1 + kPayloadSlotsPerWord - 1) / kPayloadSlotsPerWord;
+constexpr int kMaxVfExtraInputs = static_cast<int>(VfFusionLimits::kMaxIO - 3);
+constexpr int kMaxVfExtraOutputs = static_cast<int>(VfFusionLimits::kMaxIO - 2);
+
 struct VfPartition {
   std::vector<NDObject *> nodes;
   std::vector<NDObject *> inputs;
   std::vector<NDObject *> outputs;
+  uint32_t broadcast_inputs{0};
   size_t first_index{0};
   size_t last_index{0};
 };
@@ -53,11 +62,24 @@ struct VfPartition {
 // Shared host/device V_CUSTOM payload ABI.  Keep the layout inspectable
 // without exposing the source-emitter implementation.
 struct VfPayloadLayout {
-  VfPayloadLayout(size_t input_count, size_t output_count);
+  enum RowField : size_t { kWidth, kScalarInputs, kRowsPerGroup, kGroupStride, kInputStrides };
+  static constexpr size_t kMaxFields = kMaxPayloadWords * kPayloadSlotsPerWord;
+  static constexpr size_t kMaxBroadcasts = (kMaxFields - kInputStrides - 2) / 2;
+  static size_t RowOffset(const VfPartition &p) { return p.inputs.size() + p.outputs.size() + 1; }
+
   explicit VfPayloadLayout(const VfPartition &partition);
+  template <typename Visitor>
+  void ForEachBroadcast(Visitor visit) const {
+    size_t slot = 0;
+    for (auto mask = broadcast_inputs; mask; mask &= mask - 1) {
+      visit(static_cast<size_t>(__builtin_ctz(mask)), slot++);
+    }
+  }
 
   std::string DecodeField(size_t field) const;
 
+  const uint32_t broadcast_inputs;
+  const size_t row_offset;
   const size_t field_count;
   const size_t word_count;
   const size_t extra_code_bytes;
@@ -67,13 +89,6 @@ struct VfPayloadLayout {
 // CustomOp construction and registration remain implementation details of
 // VfFusion.
 std::string BuildVfCceSource(const VfPartition &partition, const std::string &nspace);
-
-constexpr uint64_t kPayloadSlotBits = 20;
-constexpr uint64_t kPayloadSlotMask = (1ull << kPayloadSlotBits) - 1;
-constexpr size_t kPayloadSlotsPerWord = 3;
-constexpr size_t kMaxPayloadWords = (VfFusionLimits::kMaxIO + 1 + kPayloadSlotsPerWord - 1) / kPayloadSlotsPerWord;
-constexpr int kMaxVfExtraInputs = static_cast<int>(VfFusionLimits::kMaxIO - 3);
-constexpr int kMaxVfExtraOutputs = static_cast<int>(VfFusionLimits::kMaxIO - 2);
 
 using NodeIndex = std::unordered_map<NDObject *, size_t>;
 
@@ -109,7 +124,6 @@ class VfSplitPolicy {
 
  private:
   bool FitsResourceLimits(const VfPartitionMetrics &metrics) const;
-  bool FitsSegmentLimits(const VfPartitionMetrics &metrics) const;
   bool CanAttemptSplit(const VfPartitionMetrics &metrics) const;
   bool HasValidInterface(const VfPartition &partition) const;
   bool HasSafePlacement(const VfPartition &partition) const;
@@ -155,14 +169,19 @@ class VfFusionOp final : public CustomOp {
   VfFusionOp(const VfPartition &partition, uint64_t func_id);
 
   void Normalize(std::vector<NDObject *> &) override;
+  void FoldProp(PropRange &range) override;
   void TileCollect(TileInfo &info) override;
   uint64_t EmitEx(uint64_t *payload) override;
   NDObject *Clone(CloneHelper &h) override;
+  void FoldBroadcastInputs(std::unordered_set<NDObject *> &folded);
 
  private:
+  NDObject *&Input(size_t i);
+  void EncodeRows(uint64_t *fields);
   const size_t input_count_;
   const size_t output_count_;
   const VfPayloadLayout payload_;
+  DimArray domain_dims_;
   XhsN<kMaxVfExtraInputs> xhs_data_;
   VfXOutN<kMaxVfExtraOutputs> xout_data_;
   std::array<DataType, kMaxVfExtraOutputs> xout_types_{};
@@ -207,6 +226,7 @@ class VfCceSourceEmitter {
   void EmitPayloadBindings();
   void EmitDeclarations();
   void EmitBroadcastConstants();
+  void EmitRowLoop();
   void EmitChunkLoop();
   void EmitLoads();
   void EmitInstructions();

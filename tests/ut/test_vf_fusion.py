@@ -303,6 +303,33 @@ def test_dynamic_mix_preserves_vf_edges_codegen():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+def test_dynamic_broadcast_keeps_vm_path():
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester("vector:dyn")
+    t.set_passes("VfFusion")
+    x = t.load([-1, 9], "float32")
+    bias = t.load([1, 9], "float32")
+    shape = t.int_array()
+    expanded = t.broadcast(bias, shape)
+    value = t.abs(t.add(x, expanded))
+    value = t.abs(value)
+    out = t.store(value)
+
+    x_np = np.random.normal(0.0, 0.3, (3, 17, 9)).astype(np.float32)
+    bias_np = np.random.normal(0.0, 0.2, (1, 9)).astype(np.float32)
+    t.input(x, x_np)
+    t.input(bias, bias_np)
+    shape.update([3, 17, 9])
+
+    t.run()
+
+    assert t.dump().count("Broadcast") == 1
+    assert "Custom" in t.dump()
+    assert t.check(out, np.abs(np.abs(x_np + np.broadcast_to(bias_np, x_np.shape))))
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(
     dvm.Device.arch() != "AscendC310",
     reason="VF Fusion only supports C310",
@@ -735,8 +762,7 @@ def test_broadcast_chain(shape):
     t.codegen()
     dump = t.dump()
 
-    # One Broadcast plus twelve elementwise nodes.
-    assert dump.count("Broadcast") == 1
+    # The Broadcast is folded into the VF Custom.
     assert dump.count("Custom") == 1
     assert all(op not in dump for op in ("Abs", "Add", "Sub", "Mul", "Maximum", "Minimum"))
     assert t.run_check()
@@ -834,9 +860,61 @@ def test_broadcast_select():
     t.codegen()
     dump = t.dump()
 
-    assert dump.count("Broadcast") == 1
     assert dump.count("Custom") == 2
     assert dump.count("ExtOut") == 2
+    assert t.run_check()
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(
+    dvm.Device.arch() != "AscendC310",
+    reason="VF Fusion only supports C310",
+)
+def test_broadcast_source_reuse_keeps_broadcast():
+    dvm.Kernel.set_vf_fusion(1)
+    shape = (1024, 1024)
+    x_np = np.random.normal(0.0, 0.3, shape).astype(np.float32)
+    bias_np = np.random.normal(0.0, 0.2, (1, shape[1])).astype(np.float32)
+
+    t = Tester()
+    t.set_passes("VfFusion")
+    x = t.load(x_np)
+    bias_source = t.load(bias_np)
+    expanded = t.broadcast(bias_source, shape)
+    value = t.abs(t.add(x, expanded))
+    reused = t.abs(bias_source)
+    t.store_expect(value, np.abs(x_np + np.broadcast_to(bias_np, shape)), 1e-4)
+    t.store_expect(reused, np.abs(bias_np), 1e-4)
+
+    t.codegen()
+    dump = t.dump()
+
+    assert dump.count("Broadcast") == 1
+    assert "Custom" in dump
+    assert t.run_check()
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level0", card_mark="onecard", essential_mark="essential")
+@pytest.mark.skipif(
+    dvm.Device.arch() != "AscendC310",
+    reason="VF Fusion only supports C310",
+)
+def test_broadcast_large_row_domain_keeps_broadcast():
+    dvm.Kernel.set_vf_fusion(1)
+    shape = (65536, 2)
+    x_np = np.ones(shape, dtype=np.float32)
+    bias_np = np.ones((1, shape[1]), dtype=np.float32)
+
+    t = Tester()
+    t.set_passes("VfFusion")
+    x = t.load(x_np)
+    bias = t.broadcast(t.load(bias_np), shape)
+    value = t.abs(t.add(x, bias))
+    t.store_expect(value, np.full(shape, 2.0, dtype=np.float32))
+
+    t.codegen()
+
+    assert t.dump().count("Broadcast") == 1
     assert t.run_check()
 
 
