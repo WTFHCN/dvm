@@ -299,6 +299,37 @@ def test_multi_output():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.skipif(dvm.Device.arch() != "AscendC310", reason="VF Fusion only supports C310")
+@pytest.mark.parametrize("store_square, expected_peaks", [(False, [6, 4]), (True, [5, 4])])
+def test_compact_multi_output_peak(capfd, store_square, expected_peaks):
+    dvm.Kernel.set_vf_fusion(2)
+    t = Tester()
+    rows, width = 8, 64
+    data = np.tile(np.array([-1, 1], np.float16), (rows, width // 2))
+    shape = list(data.shape)
+    x = t.cast(t.load(data), "float32")
+    gamma = t.cast(t.load(np.full([width], 2, np.float16)), "float32")
+    beta = t.cast(t.load(np.ones([width], np.float16)), "float32")
+    mean = t.mul(t.sum(x, [-1], True), 1.0 / width)
+    diff = t.sub(x, t.broadcast(mean, shape))
+    square = t.mul(diff, diff)
+    var = t.mul(t.sum(square, [-1], True), 1.0 / width)
+    rstd = t.div(1.0, t.sqrt(t.add(var, 3.0)))
+    y = t.mul(t.mul(diff, t.broadcast(rstd, shape)), t.broadcast(gamma, shape))
+    out = t.cast(t.add(y, t.broadcast(beta, shape)), "float16")
+    t.store_expect(out, data + 1, eps=0)
+    t.store_expect(mean, np.zeros([rows, 1], np.float32), eps=0)
+    t.store_expect(rstd, np.full([rows, 1], 0.5, np.float32), eps=0)
+    # A stored square is treated as a fixed output and excluded from the dynamic peak.
+    if store_square:
+        t.store_expect(square, np.ones(shape, np.float32), eps=0)
+    t.set_passes("VfFusion", "PrintPeakLive", "CompactPeakLiveness", "PrintPeakLive")
+    assert t.run_check()
+    peaks = [int(line.split()[-1]) for line in capfd.readouterr().out.splitlines() if line.startswith("peak live:")]
+    assert peaks == expected_peaks
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(
     dvm.Device.arch() != "AscendC310",
     reason="VF Fusion only supports C310",

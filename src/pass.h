@@ -291,7 +291,6 @@ void PrintPeakLive(BasicBlock &bb);
 /// @details there are two methods now.
 /// The heuristic version is quick but sometimes give suboptimal results.
 /// The DP version is slow but give optimal results.
-/// Currently we use the heuristic method.
 void CompactPeakLiveness(BasicBlock &bb);
 
 /// @brief Eliminate Reshape Objects if possible
